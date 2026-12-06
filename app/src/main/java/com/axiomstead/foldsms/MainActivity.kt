@@ -41,7 +41,8 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val themeStore = remember(context) { ThemeStore(context.applicationContext) }
             FoldSmsApp(themeStore, launchRecipient = recipient, onLaunchRecipientHandled = { recipient = null },
-                openAddress = openAddress, onOpenAddressHandled = { openAddress = null; intent?.removeExtra(EXTRA_OPEN_ADDRESS) })
+                openAddress = openAddress, onOpenAddressHandled = { openAddress = null; intent?.removeExtra(EXTRA_OPEN_ADDRESS) },
+                startUnreadOnly = true)
         }
     }
 
@@ -79,7 +80,8 @@ internal fun FoldSmsApp(
     exportTarget: (() -> android.net.Uri)? = null,
     openAddress: String? = null,
     onOpenAddressHandled: () -> Unit = {},
-    intentLauncher: ((android.content.Intent) -> Unit)? = null
+    intentLauncher: ((android.content.Intent) -> Unit)? = null,
+    startUnreadOnly: Boolean = false
 ) {
     var theme by remember { mutableStateOf(themeStore.get()) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -149,7 +151,7 @@ internal fun FoldSmsApp(
                     permissionsAsked = permissionsAsked,
                     onMakeDefault = makeDefault,
                     launchRecipient = contactTarget ?: launchRecipient, onLaunchRecipientHandled = { contactTarget = null; onLaunchRecipientHandled() },
-                    onOpenContacts = { showContacts = true }, onOpenUssd = { showUssd = true }, onCall = callNumber, intentLauncher = intentLauncher,
+                    onOpenContacts = { showContacts = true }, onOpenUssd = { showUssd = true }, onCall = callNumber, intentLauncher = intentLauncher, startUnreadOnly = startUnreadOnly,
                     codeCopier = codeCopier, openAddress = openAddress, onOpenAddressHandled = onOpenAddressHandled
                 )
             }
