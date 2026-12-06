@@ -37,17 +37,17 @@ class SelectionAndUnreadUiTest {
     private fun row(id: Long, thread: Long, address: String, body: String, ageMs: Long, read: Boolean) =
         DeviceSms(id, thread, address, body, now - ageMs, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, read)
 
-    private fun show(actions: FakeActions, isDefault: Boolean = true) {
+    private fun show(actions: FakeActions, isDefault: Boolean = true, startUnreadOnly: Boolean = false, allRead: Boolean = false) {
         consent.setEnabled(true)
         sms.gate = sms.gate.copy(isDefaultApp = isDefault)
         sms.rows = listOf(
             row(1, 10, "2025550101", "Read already", 3_000, read = true),
-            row(2, 20, "2025550102", "Unread two", 2_000, read = false),
-            row(3, 30, "2025550103", "Unread three", 1_000, read = false)
+            row(2, 20, "2025550102", "Unread two", 2_000, read = allRead),
+            row(3, 30, "2025550103", "Unread three", 1_000, read = allRead)
         )
         val services = SmsServices(sms, consent, SmsDraftStore(smsDraftPrefs), smsDatabase.sends(), FakeMmsPlatform(consent), actions, DefaultPromptStore(samplePrefs))
-        compose.setContent { MaterialTheme { FoldSmsApp(ThemeStore(samplePrefs), smsServices = services, deviceMetadataStore = device, wide = false) } }
-        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("device-inbox-list").fetchSemanticsNodes().isNotEmpty() }
+        compose.setContent { MaterialTheme { FoldSmsApp(ThemeStore(samplePrefs), smsServices = services, deviceMetadataStore = device, wide = false, startUnreadOnly = startUnreadOnly) } }
+        if (!allRead) compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("device-inbox-list").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun longPress(thread: Long) = compose.onNodeWithTag("device-thread-thread-$thread").performTouchInput { longClick() }
@@ -63,6 +63,25 @@ class SelectionAndUnreadUiTest {
         compose.onNodeWithTag("device-inbox-actions").performClick()
         compose.onNodeWithText("Show all messages").performClick()
         compose.onNodeWithTag("device-thread-thread-10").assertExists()
+    }
+
+    @Test fun theAppCanOpenOnUnreadOnlyWithAllCategories() {
+        show(FakeActions(false), isDefault = false, startUnreadOnly = true)
+        compose.onNodeWithTag("device-thread-thread-10").assertDoesNotExist()
+        compose.onNodeWithTag("device-thread-thread-20").assertExists()
+        compose.onNodeWithTag("device-thread-thread-30").assertExists()
+        compose.onNodeWithText("Search unread").assertExists()
+        compose.onNodeWithTag("device-inbox-actions").performClick()
+        compose.onNodeWithText("Show all messages").performClick()
+        compose.onNodeWithTag("device-thread-thread-10").assertExists()
+    }
+
+    @Test fun withNothingUnreadTheEmptyListOffersAllMessages() {
+        show(FakeActions(false), isDefault = false, startUnreadOnly = true, allRead = true)
+        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("device-inbox-show-all").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("No unread conversations").assertExists()
+        compose.onNodeWithTag("device-inbox-show-all").performClick()
+        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("device-thread-thread-10").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun withoutTheRoleSelectionOffersOnlyTheCategoryChange() {

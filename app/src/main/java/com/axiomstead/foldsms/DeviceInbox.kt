@@ -86,7 +86,8 @@ internal fun DeviceInboxHost(
     onOpenContacts: () -> Unit = {},
     onOpenUssd: () -> Unit = {},
     onCall: (String) -> Unit = {},
-    intentLauncher: ((android.content.Intent) -> Unit)? = null
+    intentLauncher: ((android.content.Intent) -> Unit)? = null,
+    startUnreadOnly: Boolean = false
 ) {
     val context = LocalContext.current
     val launch = intentLauncher ?: { intent ->
@@ -109,7 +110,7 @@ internal fun DeviceInboxHost(
     val offer = if (onMakeDefault != null && shouldOfferDefault(state.access, promptDismissed, roleAvailable = true))
         DefaultOffer(onMakeDefault) { promptDismissed = true; prompt?.dismiss() } else null
     var deleteTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    var unreadOnly by rememberSaveable { mutableStateOf(false) }
+    var unreadOnly by rememberSaveable { mutableStateOf(startUnreadOnly) } // the app opens on unread only; the menu switches
     var selectMode by rememberSaveable { mutableStateOf(false) }
     var selectedKeys by rememberSaveable(stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })) { mutableStateOf(emptySet<String>()) }
     var bulkDelete by rememberSaveable { mutableStateOf(false) }
@@ -451,9 +452,12 @@ internal fun DeviceInboxScreen(
                 !access.canRead -> Unit
                 !state.hasLoaded -> Text("Loading messages…", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 state.conversations.isEmpty() -> Text("No messages yet.", Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                arranged.isEmpty() && unreadOnly -> Column(Modifier.padding(20.dp)) {
+                    Text("No unread conversations", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onToggleUnread, modifier = Modifier.testTag("device-inbox-show-all")) { Text("Show all messages") }
+                }
                 arranged.isEmpty() -> Text(
                     when {
-                        unreadOnly -> "No unread conversations"
                         showArchive && filter == "All" -> "Archive is empty"
                         filter != "All" -> "No conversations in this category"
                         else -> "Everything is archived."

@@ -51,7 +51,7 @@ print((x1 + x2) // 2, (y1 + y2) // 2)
 PY
 )
 adb -s "$serial" shell input tap "$x" "$y"
-wait_for "Search messages|No messages yet|Allow SMS access" app/build/reports/release-inbox.xml 45 || fail "the inbox did not show after Allow access"
+wait_for "Search messages|Search unread|No messages yet|No unread conversations|Allow SMS access" app/build/reports/release-inbox.xml 45 || fail "the inbox did not show after Allow access"
 if adb -s "$serial" logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: .*$app|ClassNotFoundException|NoSuchMethodError|NoClassDefFoundError"; then fail "a crash was logged"; fi
 adb -s "$serial" uninstall "$app" >/dev/null 2>&1 || true
 echo "Release smoke test passed"
