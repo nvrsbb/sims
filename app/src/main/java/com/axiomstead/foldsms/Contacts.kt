@@ -93,14 +93,20 @@ internal fun filterGroups(groups: List<ContactGroup>, query: String): List<Conta
     }
 }
 
-/** The system's new-contact form. Saving is done in that form, so no write permission is needed here. */
-internal fun newContactIntent(): android.content.Intent =
-    android.content.Intent(ContactsContract.Intents.Insert.ACTION).setType(ContactsContract.RawContacts.CONTENT_TYPE)
+/** Standard ContactsContract extra so tapping Save in the system editor returns to FoldSMS. */
+internal const val FINISH_CONTACT_ON_SAVE = "finishActivityOnSaveCompleted"
 
-/** Offers to create a contact with this number or add it to an existing one, in the system's own screens. */
+/** The system's new-contact form, optionally pre-filled with a phone number. Saving happens there, so no write permission is needed. */
+internal fun newContactIntent(number: String? = null): android.content.Intent =
+    android.content.Intent(ContactsContract.Intents.Insert.ACTION).setType(ContactsContract.RawContacts.CONTENT_TYPE)
+        .putExtra(FINISH_CONTACT_ON_SAVE, true)
+        .apply { if (!number.isNullOrBlank()) putExtra(ContactsContract.Intents.Insert.PHONE, number) }
+
+/** Opens the system's contact picker to add this number to an existing contact. */
 internal fun addToContactsIntent(number: String): android.content.Intent =
     android.content.Intent(android.content.Intent.ACTION_INSERT_OR_EDIT).setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE)
         .putExtra(ContactsContract.Intents.Insert.PHONE, number)
+        .putExtra(FINISH_CONTACT_ON_SAVE, true)
 
 /** The system's contact editor for an existing contact, or null when the contact has no usable id. */
 internal fun editContactIntent(contactId: Long, lookupKey: String): android.content.Intent? {

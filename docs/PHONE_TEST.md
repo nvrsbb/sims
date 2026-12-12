@@ -71,7 +71,7 @@ MMS is limited on the owner's network and some senders cannot send it at all, so
 
 1. Menu → Contacts: names show; search a name and 3+ digits of a number.
 2. Tap a name → opens a message to it. Edit opens the system editor.
-3. Open a conversation with an unsaved number → ⋮ → Add to contacts; save, come back, the name shows after refresh.
+3. Open a conversation with an unsaved number → ⋮ → Add to contacts: choose **Create new contact** (opens the new-contact form with the number filled in) or **Add to existing contact**; save, come back, and the name shows automatically.
 
 ## H2. Calling (3 min)
 
