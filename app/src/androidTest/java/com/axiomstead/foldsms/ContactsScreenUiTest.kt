@@ -111,10 +111,31 @@ class ContactsScreenUiTest {
         compose.onNodeWithTag("device-conversation-actions").performClick()
         compose.onNodeWithText("Edit contact").assertDoesNotExist()
         compose.onNodeWithText("Add to contacts").performClick()
+        compose.onNodeWithTag("add-contact-new").assertTextEquals("Create new contact")
+        compose.onNodeWithTag("add-contact-existing").assertTextEquals("Add to existing contact")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithTag("add-contact-new").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(launched.isEmpty()) }
+        compose.onNodeWithTag("device-conversation-actions").performClick()
+        compose.onNodeWithText("Add to contacts").performClick()
+        compose.onNodeWithTag("add-contact-new").performClick()
+        compose.onNodeWithTag("add-contact-new").assertDoesNotExist()
+        compose.runOnIdle {
+            val intent = launched.last()
+            assertEquals(ContactsContract.Intents.Insert.ACTION, intent.action)
+            assertEquals(ContactsContract.RawContacts.CONTENT_TYPE, intent.type)
+            assertEquals("2025550102", intent.getStringExtra(ContactsContract.Intents.Insert.PHONE))
+            assertTrue(intent.getBooleanExtra(FINISH_CONTACT_ON_SAVE, false))
+        }
+        compose.onNodeWithTag("device-conversation-actions").performClick()
+        compose.onNodeWithText("Add to contacts").performClick()
+        compose.onNodeWithTag("add-contact-existing").performClick()
         compose.runOnIdle {
             val intent = launched.last()
             assertEquals(Intent.ACTION_INSERT_OR_EDIT, intent.action)
+            assertEquals(ContactsContract.Contacts.CONTENT_ITEM_TYPE, intent.type)
             assertEquals("2025550102", intent.getStringExtra(ContactsContract.Intents.Insert.PHONE))
+            assertTrue(intent.getBooleanExtra(FINISH_CONTACT_ON_SAVE, false))
         }
         compose.onNodeWithTag("device-conversation-back").performClick()
         compose.onNodeWithTag("device-thread-thread-10").performClick() // Ana, saved
@@ -130,11 +151,22 @@ class ContactsScreenUiTest {
     }
 
     @Test fun theIntentBuildersCarryWhatTheSystemEditorsNeed() {
-        assertEquals(ContactsContract.Intents.Insert.ACTION, newContactIntent().action)
+        val blankNew = newContactIntent()
+        assertEquals(ContactsContract.Intents.Insert.ACTION, blankNew.action)
+        assertEquals(ContactsContract.RawContacts.CONTENT_TYPE, blankNew.type)
+        assertEquals(null, blankNew.getStringExtra(ContactsContract.Intents.Insert.PHONE))
+        assertTrue(blankNew.getBooleanExtra(FINISH_CONTACT_ON_SAVE, false))
+        assertEquals(null, newContactIntent("   ").getStringExtra(ContactsContract.Intents.Insert.PHONE))
+        val prefilledNew = newContactIntent("+639175550199")
+        assertEquals(ContactsContract.Intents.Insert.ACTION, prefilledNew.action)
+        assertEquals(ContactsContract.RawContacts.CONTENT_TYPE, prefilledNew.type)
+        assertEquals("+639175550199", prefilledNew.getStringExtra(ContactsContract.Intents.Insert.PHONE))
+        assertTrue(prefilledNew.getBooleanExtra(FINISH_CONTACT_ON_SAVE, false))
         val add = addToContactsIntent("+639175550199")
         assertEquals(Intent.ACTION_INSERT_OR_EDIT, add.action)
         assertEquals(ContactsContract.Contacts.CONTENT_ITEM_TYPE, add.type)
         assertEquals("+639175550199", add.getStringExtra(ContactsContract.Intents.Insert.PHONE))
+        assertTrue(add.getBooleanExtra(FINISH_CONTACT_ON_SAVE, false))
         assertNotNull(editContactIntent(5, "abc"))
         assertEquals(null, editContactIntent(0, "abc")); assertEquals(null, editContactIntent(5, ""))
         assertEquals(null, editIntentForNumber(contacts, "2025559999"))

@@ -116,6 +116,7 @@ internal fun DeviceInboxHost(
     var bulkDelete by rememberSaveable { mutableStateOf(false) }
     var dismissedCode by rememberSaveable { mutableStateOf<String?>(null) }
     var blockTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    var addContactTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val actions = state.services.actions
     val arranged = arrangeDeviceConversations(state.conversations, metadata, showArchive, filter, unreadOnly, openKey)
     val openReal = state.conversations.firstOrNull { it.key == openKey }
@@ -244,7 +245,7 @@ internal fun DeviceInboxHost(
         listOf(
             MenuAction("Change category") { showCategories = true },
             *(if (dialableNumber(thread.address) == null) emptyArray() else arrayOf(MenuAction("Call") { onCall(thread.address) })),
-            *(if (!isBlockable(thread.address)) emptyArray() else if (thread.contactName == null) arrayOf(MenuAction("Add to contacts") { launch(addToContactsIntent(thread.address)) })
+            *(if (!isBlockable(thread.address)) emptyArray() else if (thread.contactName == null) arrayOf(MenuAction("Add to contacts") { addContactTarget = thread.address })
                 else listOfNotNull(editIntentForNumber(state.contacts, thread.address)?.let { intent -> MenuAction("Edit contact") { launch(intent) } }).toTypedArray()),
             MenuAction(if (flags?.pinned == true) "Unpin conversation" else "Pin conversation") {
                 scope.launch { store.setPinned(thread.key, flags?.pinned != true) }
@@ -263,6 +264,27 @@ internal fun DeviceInboxHost(
         else base + if (isBlockedIn(state.blockedNumbers, thread.address)) MenuAction("Unblock this number") {
             scope.launch { withContext(Dispatchers.IO) { blocker.unblock(thread.address) }; state.refresh() }
         } else MenuAction("Block this number") { blockTarget = thread.address }
+    }
+    addContactTarget?.let { address ->
+        AlertDialog(
+            onDismissRequest = { addContactTarget = null },
+            title = { Text("Add to contacts") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(address, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(
+                        onClick = { addContactTarget = null; launch(newContactIntent(address)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add-contact-new")
+                    ) { Text("Create new contact", Modifier.fillMaxWidth()) }
+                    TextButton(
+                        onClick = { addContactTarget = null; launch(addToContactsIntent(address)) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add-contact-existing")
+                    ) { Text("Add to existing contact", Modifier.fillMaxWidth()) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { addContactTarget = null }) { Text("Cancel") } }
+        )
     }
     blockTarget?.let { address ->
         AlertDialog(
