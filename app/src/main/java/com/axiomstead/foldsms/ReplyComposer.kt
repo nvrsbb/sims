@@ -1,5 +1,8 @@
 package com.axiomstead.foldsms
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -15,10 +18,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,6 +64,94 @@ internal fun ReplyComposer(state: DeviceMessagesState, conversation: DeviceConve
     val status = replyState(conversation.address, draft, state.access.canSend, state.subscriptions)
     val sim = preferredSubscription(conversation, draft, state.subscriptions)
     val current = attempts.firstOrNull { it.attempt.draftRevision == draft.revision && it.attempt.stage != "REJECTED" }
+
+    val voice = services.voice ?: remember(context) { AndroidVoicePlatform(context.applicationContext) }
+    var voiceSession by remember(conversation.address) { mutableStateOf<VoiceSession?>(null) }
+    var voiceGen by remember(conversation.address) { mutableIntStateOf(0) }
+    var voicePrefix by remember(conversation.address) { mutableStateOf("") }
+    var voiceSuffix by remember(conversation.address) { mutableStateOf("") }
+    var voiceLastPartial by remember(conversation.address) { mutableStateOf("") }
+    var voiceStopping by remember(conversation.address) { mutableStateOf(false) }
+    val listening = voiceSession != null
+
+    fun applySpoken(spoken: String, finalize: Boolean) {
+        val merged = mergeSpokenText(voicePrefix, voiceSuffix, spoken)
+        val result = if (finalize && TypingPrefs.tidy(context)) tidyPunctuation(merged.text, merged.cursor, merged.cursor)
+            else Tidied(merged.text, merged.cursor, merged.cursor)
+        field = TextFieldValue(result.text, TextRange(result.start, result.end))
+        services.drafts.edit(address = conversation.address, body = result.text, subscriptionId = sim?.id)
+        ownRevision = services.drafts.read().revision
+    }
+
+    fun cancelVoice() {
+        voiceGen++
+        voiceSession?.cancel()
+        voiceSession = null
+        voiceStopping = false
+    }
+
+    fun startListening() {
+        if (!voice.isAvailable()) { error = "Voice input is not available on this device."; return }
+        error = null
+        val selStart = field.selection.min.coerceIn(0, field.text.length)
+        val selEnd = field.selection.max.coerceIn(selStart, field.text.length)
+        voicePrefix = field.text.substring(0, selStart)
+        voiceSuffix = field.text.substring(selEnd)
+        voiceLastPartial = ""
+        voiceStopping = false
+        val gen = ++voiceGen
+        var finished = false
+        val started = voice.start(object : VoiceListener {
+            override fun onPartial(text: String) {
+                if (gen != voiceGen || text.isBlank()) return
+                voiceLastPartial = text
+                applySpoken(text, finalize = false)
+            }
+
+            override fun onFinal(text: String) {
+                if (gen != voiceGen) return
+                finished = true
+                voiceSession = null
+                voiceStopping = false
+                val committed = text.ifBlank { voiceLastPartial }
+                if (committed.isNotBlank()) applySpoken(committed, finalize = true)
+            }
+
+            override fun onError(message: String, noSpeech: Boolean) {
+                if (gen != voiceGen) return
+                finished = true
+                voiceSession = null
+                val wasStopping = voiceStopping
+                voiceStopping = false
+                if (voiceLastPartial.isNotBlank()) {
+                    applySpoken(voiceLastPartial, finalize = true)
+                    if (!noSpeech && !wasStopping) error = message
+                } else if (!wasStopping) {
+                    error = message
+                }
+            }
+        })
+        if (started == null) {
+            voiceSession = null
+            error = "Could not start voice input."
+        } else if (!finished && gen == voiceGen) {
+            voiceSession = started
+        } else if (gen != voiceGen) {
+            started.cancel()
+        }
+    }
+
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startListening() else error = "Allow microphone access to dictate messages."
+    }
+
+    DisposableEffect(conversation.address) { onDispose { cancelVoice() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, conversation.address) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) cancelVoice() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
 
     fun duplicateRiskFor(send: SmsConfirmation) = attempts.any { it.attempt.recipient == send.recipient && it.attempt.bodyDigest == smsBodyDigest(send.draft.body)
         && it.attempt.stage in setOf("SUBMITTED", "PARTIAL") }
@@ -126,10 +221,16 @@ internal fun ReplyComposer(state: DeviceMessagesState, conversation: DeviceConve
                                 label = { Text("SIM ${option.slot + 1} · ${option.label}") })
                         }
                     }
+                    if (listening) Text(
+                        if (voiceStopping) "Finishing voice input…" else "Listening… speak now, or tap Stop when done.",
+                        Modifier.padding(start = 12.dp, bottom = 4.dp).testTag("reply-listening"),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary
+                    )
                     Row(verticalAlignment = Alignment.Bottom) {
                         TextField(
                             value = field,
                             onValueChange = { typed ->
+                                if (voiceSession != null) cancelVoice()
                                 val before = field.text
                                 val result = if (TypingPrefs.tidy(context)) tidyWhileTyping(before, typed.text, typed.selection.start, typed.selection.end)
                                     else Tidied(typed.text, typed.selection.start, typed.selection.end)
@@ -148,9 +249,31 @@ internal fun ReplyComposer(state: DeviceMessagesState, conversation: DeviceConve
                             )
                         )
                         IconButton(
+                            modifier = Modifier.testTag("reply-voice"),
+                            enabled = !busy && current == null,
+                            onClick = {
+                                if (listening) {
+                                    if (voiceStopping) cancelVoice() else { voiceStopping = true; voiceSession?.stop() }
+                                } else if (!voice.isAvailable()) {
+                                    error = "Voice input is not available on this device."
+                                } else if (voice.hasPermission()) {
+                                    startListening()
+                                } else {
+                                    askMic.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        ) {
+                            Icon(
+                                painter = painterResource(if (listening) R.drawable.ic_stop else R.drawable.ic_mic),
+                                contentDescription = if (listening) "Stop speaking" else "Speak message",
+                                tint = if (listening) MaterialTheme.colorScheme.error else LocalContentColor.current
+                            )
+                        }
+                        IconButton(
                             modifier = Modifier.testTag("reply-send"),
                             enabled = !busy && current == null && draft.body.isNotBlank() && sim != null,
                             onClick = {
+                                if (voiceSession != null) cancelVoice()
                                 busy = true; error = null
                                 scope.launch {
                                     try {
