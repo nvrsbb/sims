@@ -93,6 +93,13 @@ MMS is limited on the owner's network and some senders cannot send it at all, so
 4. Type fast, with and without swipe typing: the letters must stay in the order you typed them.
 5. Settings → Typing → turn off: nothing is changed any more.
 
+## H5. Voice dictation (2 min)
+
+1. In a conversation reply box, tap the **Mic** button: first time asks for Microphone permission; allow it.
+2. Speak a short reply: words stream live into the reply box, nothing sends on its own, and you can edit before tapping Send.
+3. Type a few words, tap **Mic** again, and speak another phrase: it appends cleanly with one space.
+4. Tap **Mic** then tap **Stop** (or switch apps / fold): listening stops cleanly without leaving the mic active.
+
 ## G. Switching back (3 min)
 1. Choose another app → Google Messages: your messages are all there, new ones arrive there.
 2. Switch to FoldSMS again from the banner or Settings: it works at once.
