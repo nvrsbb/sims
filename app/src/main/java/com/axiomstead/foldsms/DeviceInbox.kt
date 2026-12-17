@@ -87,7 +87,8 @@ internal fun DeviceInboxHost(
     onOpenUssd: () -> Unit = {},
     onCall: (String) -> Unit = {},
     intentLauncher: ((android.content.Intent) -> Unit)? = null,
-    startUnreadOnly: Boolean = false
+    startUnreadOnly: Boolean = false,
+    readAloudPlatform: ReadAloudPlatform? = null
 ) {
     val context = LocalContext.current
     val launch = intentLauncher ?: { intent ->
@@ -303,7 +304,8 @@ internal fun DeviceInboxHost(
     }
     val fullScreen = !wide && open != null
     BackHandler(enabled = fullScreen) { openKey = null; pendingAddress = null }
-    val readAloud = state.services.readAloud ?: remember(context) { AndroidReadAloudPlatform(context.applicationContext) }
+    val ownsReadAloud = readAloudPlatform == null && state.services.readAloud == null
+    val readAloud = readAloudPlatform ?: state.services.readAloud ?: remember(context) { AndroidReadAloudPlatform(context.applicationContext) }
     var readingKey by remember { mutableStateOf<String?>(null) }
     var readError by remember { mutableStateOf<String?>(null) }
     var readGen by remember { mutableIntStateOf(0) }
@@ -311,6 +313,7 @@ internal fun DeviceInboxHost(
     fun startReading(conversation: DeviceConversation) {
         val utterances = spokenUtterances(conversation)
         if (utterances.isEmpty()) return
+        val language = conversationLanguage(ReadAloudPrefs.voice(context), conversation)
         readError = null
         val gen = ++readGen
         readingKey = conversation.key
@@ -318,15 +321,15 @@ internal fun DeviceInboxHost(
         readAloud.speak(utterances, object : ReadAloudListener {
             override fun onDone() { if (gen == readGen) { finished = true; readingKey = null } }
             override fun onError(message: String) { if (gen == readGen) { finished = true; readingKey = null; readError = message } }
-        })
+        }, language = language)
         if (finished && gen == readGen) readingKey = null
     }
     LaunchedEffect(open?.key) { if (readingKey != null && readingKey != open?.key) stopReading(); readError = null }
     val hostLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(hostLifecycle, readAloud) {
+    DisposableEffect(hostLifecycle, readAloud, ownsReadAloud) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) stopReading() }
         hostLifecycle.addObserver(observer)
-        onDispose { hostLifecycle.removeObserver(observer); readAloud.shutdown() }
+        onDispose { hostLifecycle.removeObserver(observer); if (ownsReadAloud) readAloud.shutdown() else readAloud.stop() }
     }
     val simLabel = { message: DeviceMessage ->
         if (state.subscriptions.size > 1) state.subscriptions.firstOrNull { it.id == message.subscriptionId }?.let { "SIM ${it.slot + 1}" } else null

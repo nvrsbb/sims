@@ -126,11 +126,25 @@ internal fun FoldSmsApp(
     val makeDefault: (() -> Unit)? = if (state.services.actions != null && roleAvailable(context)) {
         { defaultRoleRequest(context)?.let { roleResult.launch(it) } }
     } else null
-    // The owner can change the default app in Android settings at any time; pick the change up when returning.
+    val readAloud = state.services.readAloud ?: remember(context) { AndroidReadAloudPlatform(context.applicationContext) }
+    var filipinoVoice by remember { mutableStateOf<Boolean?>(null) }
+    var recheckTtsOnResume by rememberSaveable { mutableStateOf(false) }
+    DisposableEffect(readAloud) { onDispose { readAloud.shutdown() } }
+    LaunchedEffect(showSettings, readAloud) {
+        if (showSettings) readAloud.checkFilipinoVoice { filipinoVoice = it }
+    }
+    // The owner can change the default app or TTS voice in Android settings at any time; pick the change up when returning.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, readAloud) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) scope.launch { state.refresh() }
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                scope.launch { state.refresh() }
+                if (recheckTtsOnResume) {
+                    recheckTtsOnResume = false
+                    readAloud.resetEngine()
+                    readAloud.checkFilipinoVoice { filipinoVoice = it }
+                }
+            }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
@@ -152,7 +166,8 @@ internal fun FoldSmsApp(
                     onMakeDefault = makeDefault,
                     launchRecipient = contactTarget ?: launchRecipient, onLaunchRecipientHandled = { contactTarget = null; onLaunchRecipientHandled() },
                     onOpenContacts = { showContacts = true }, onOpenUssd = { showUssd = true }, onCall = callNumber, intentLauncher = intentLauncher, startUnreadOnly = startUnreadOnly,
-                    codeCopier = codeCopier, openAddress = openAddress, onOpenAddressHandled = onOpenAddressHandled
+                    codeCopier = codeCopier, openAddress = openAddress, onOpenAddressHandled = onOpenAddressHandled,
+                    readAloudPlatform = readAloud
                 )
             }
         }
@@ -197,7 +212,15 @@ internal fun FoldSmsApp(
                 state.error = if (saved) null else "Turned off for now, but Android could not save it. Remove SMS permission in Android settings."
                 showSettings = false
             },
-            onDismiss = { showSettings = false }
+            onDismiss = { showSettings = false },
+            filipinoVoiceAvailable = filipinoVoice,
+            onOpenTtsSettings = {
+                recheckTtsOnResume = true
+                val launch = intentLauncher ?: { i: android.content.Intent -> context.startActivity(i) }
+                try { launch(ttsSettingsIntent()) } catch (_: android.content.ActivityNotFoundException) {
+                    runCatching { launch(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                }
+            }
         )
     }
 }

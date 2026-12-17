@@ -31,7 +31,8 @@ import androidx.compose.ui.window.DialogProperties
 internal fun AppSettings(
     theme: ThemeChoice, onThemeChange: (ThemeChoice) -> Unit, onTurnOff: () -> Unit, onDismiss: () -> Unit,
     isDefaultApp: Boolean = false, onMakeDefault: (() -> Unit)? = null, onExport: (() -> Unit)? = null,
-    blockedNumbers: List<String> = emptyList(), onUnblock: ((String) -> Unit)? = null
+    blockedNumbers: List<String> = emptyList(), onUnblock: ((String) -> Unit)? = null,
+    filipinoVoiceAvailable: Boolean? = null, onOpenTtsSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val version = remember(context) { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -71,6 +72,43 @@ internal fun AppSettings(
                     }
                     Switch(checked = tidy, onCheckedChange = null)
                 }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("Read aloud", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Text("Auto uses a Filipino voice for Tagalog and Taglish messages, and English for the rest.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                var voiceChoice by remember { mutableStateOf(ReadAloudPrefs.voice(context)) }
+                Column(Modifier.selectableGroup()) {
+                    ReadAloudVoiceChoice.entries.forEach { choice ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .selectable(selected = voiceChoice == choice, role = Role.RadioButton, onClick = { voiceChoice = choice; ReadAloudPrefs.setVoice(context, choice) })
+                                .padding(vertical = 8.dp).testTag("settings-voice-${choice.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = voiceChoice == choice, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Text(choice.label)
+                        }
+                    }
+                }
+                filipinoVoiceAvailable?.let { available ->
+                    Text(
+                        if (available) "Filipino voice is ready on this phone."
+                        else "No Filipino voice found on your current speech engine. Open Text-to-speech settings, choose Speech Recognition and Synthesis from Google, and install Filipino.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp).testTag("settings-voice-status")
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        if (onOpenTtsSettings != null) onOpenTtsSettings()
+                        else try { context.startActivity(ttsSettingsIntent()) } catch (_: Exception) {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                        }
+                    },
+                    modifier = Modifier.testTag("settings-tts")
+                ) { Text("Text-to-speech settings") }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text("Default messaging app", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 if (isDefaultApp) {

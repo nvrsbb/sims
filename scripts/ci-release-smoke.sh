@@ -12,12 +12,40 @@ dump() { # dump the screen to a file and print its path
   adb -s "$serial" shell uiautomator dump /sdcard/ui.xml >/dev/null
   adb -s "$serial" pull /sdcard/ui.xml "$1" >/dev/null
 }
+tap_text() { # tap the centre of a node whose exact text matches $2 in dump file $1
+  local coords
+  coords=$(python3 - "$1" "$2" <<'PY'
+import re, sys
+xml = open(sys.argv[1], encoding="utf-8").read()
+label = re.escape(sys.argv[2])
+node = re.search(rf'<node[^>]*text="{label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml) or \
+       re.search(rf'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*text="{label}"', xml)
+if node:
+    x1, y1, x2, y2 = map(int, node.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+PY
+  )
+  [[ -n "$coords" ]] || return 1
+  # shellcheck disable=SC2086
+  adb -s "$serial" shell input tap $coords
+}
+dismiss_unrelated_anr() { # emulator's launcher occasionally ANRs on top of FoldSMS; dismiss it, never FoldSMS itself
+  if grep -q 'text="Close app"' "$1" && ! grep -q "FoldSMS isn" "$1"; then
+    tap_text "$1" "Close app" || true
+    sleep 1
+    adb -s "$serial" shell am start -W -n "$app/.MainActivity" >/dev/null || true
+  fi
+}
 # Waits up to $3 seconds for the screen dump $2 to match the pattern $1, dumping again every 3 seconds.
 wait_for() {
   local deadline=$((SECONDS + $3))
   while (( SECONDS < deadline )); do
     dump "$2" || true
     if grep -qE "$1" "$2"; then return 0; fi
+    dismiss_unrelated_anr "$2"
+    if [[ -n "${4:-}" ]] && grep -q "text=\"$4\"" "$2"; then
+      tap_text "$2" "$4" || true
+    fi
     sleep 3
   done
   return 1
@@ -40,18 +68,8 @@ adb -s "$serial" logcat -c
 adb -s "$serial" shell am start -W -n "$app/.MainActivity" >/dev/null
 wait_for "Allow access" app/build/reports/release-welcome.xml 45 || fail "the welcome screen did not show"
 
-# Tap "Allow access" at the centre of its bounds.
-read -r x y < <(python3 - <<'PY'
-import re
-xml = open("app/build/reports/release-welcome.xml", encoding="utf-8").read()
-node = re.search(r'<node[^>]*text="Allow access"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml) or \
-       re.search(r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*text="Allow access"', xml)
-x1, y1, x2, y2 = map(int, node.groups())
-print((x1 + x2) // 2, (y1 + y2) // 2)
-PY
-)
-adb -s "$serial" shell input tap "$x" "$y"
-wait_for "Search messages|Search unread|No messages yet|No unread conversations|Allow SMS access" app/build/reports/release-inbox.xml 45 || fail "the inbox did not show after Allow access"
+tap_text app/build/reports/release-welcome.xml "Allow access" || fail "could not locate Allow access button"
+wait_for "Search messages|Search unread|No messages yet|No unread conversations|Allow SMS access" app/build/reports/release-inbox.xml 45 "Allow access" || fail "the inbox did not show after Allow access"
 if adb -s "$serial" logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: .*$app|ClassNotFoundException|NoSuchMethodError|NoClassDefFoundError"; then fail "a crash was logged"; fi
 adb -s "$serial" uninstall "$app" >/dev/null 2>&1 || true
 echo "Release smoke test passed"
