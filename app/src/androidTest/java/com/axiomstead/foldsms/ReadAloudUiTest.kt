@@ -241,6 +241,6 @@ class ReadAloudUiTest {
         compose.onNodeWithTag("voice-mode-send").performClick()
         compose.waitUntil(UI_WAIT_MS) { sms.requests.size == 1 }
         assertEquals(listOf("On my way na po"), sms.requests.single().parts)
-        compose.onNodeWithTag("voice-mode-status").assertTextContains("Reply sent")
+        compose.onNodeWithTag("voice-mode-status").assertTextEquals("Reply sent.")
     }
 }
