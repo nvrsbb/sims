@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
@@ -61,7 +62,11 @@ internal fun DeviceConversationScreen(
     zone: ZoneId = ZoneId.systemDefault(),
     // While the keyboard is open the list is much shorter; keep the newest message in view so the reply you are writing
     // never scrolls out of sight. A parameter so tests can drive it without a real keyboard.
-    pinToLatest: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    pinToLatest: Boolean = WindowInsets.ime.getBottom(LocalDensity.current) > 0,
+    reading: Boolean = false,
+    readError: String? = null,
+    onToggleReadAloud: (() -> Unit)? = null,
+    onDismissReadError: () -> Unit = {}
 ) {
     val locale = Locale.getDefault()
     val items = remember(conversation, zone, locale) { chatItems(conversation.messages, now(), zone, locale) }
@@ -120,7 +125,7 @@ internal fun DeviceConversationScreen(
                     Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Newer match")
                 }
             }
-        } else         Surface(color = MaterialTheme.colorScheme.surface) {
+        } else Surface(color = MaterialTheme.colorScheme.surface) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.testTag("device-conversation-back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -134,8 +139,26 @@ internal fun DeviceConversationScreen(
                     val mmsCount = conversation.messages.count { it.kind == DeviceMessageKind.MMS }
                     Text(listOfNotNull(conversation.contactName?.let { conversation.address.ifBlank { null } }, if (mmsCount > 0) "SMS and MMS" else "SMS", if (blocked) "Blocked" else null).joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                 }
+                if (onToggleReadAloud != null) IconButton(onClick = onToggleReadAloud, modifier = Modifier.testTag("conversation-read-aloud")) {
+                    Icon(
+                        painter = painterResource(if (reading) R.drawable.ic_stop else R.drawable.ic_volume_up),
+                        contentDescription = if (reading) "Stop reading aloud" else "Read aloud",
+                        tint = if (reading) MaterialTheme.colorScheme.error else LocalContentColor.current
+                    )
+                }
                 IconButton(onClick = { searching = true }, modifier = Modifier.testTag("conversation-search")) { Icon(Icons.Default.Search, contentDescription = "Search in conversation") }
                 if (actions.isNotEmpty()) OverflowMenu("device-conversation-actions", "conversation actions", actions)
+            }
+        }
+        if (reading) Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Reading aloud…", Modifier.weight(1f).testTag("conversation-reading"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = { onToggleReadAloud?.invoke() }, modifier = Modifier.heightIn(min = 48.dp).testTag("conversation-reading-stop")) { Text("Stop") }
+            }
+        } else if (readError != null) Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(readError, Modifier.weight(1f).testTag("conversation-read-error"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = onDismissReadError, modifier = Modifier.heightIn(min = 48.dp)) { Text("Dismiss") }
             }
         }
         // The weight sits on a plain Box so the list can never take the whole height and push the composer off screen.
