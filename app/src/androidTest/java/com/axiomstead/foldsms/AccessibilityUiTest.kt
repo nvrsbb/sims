@@ -99,6 +99,8 @@ class AccessibilityUiTest {
     @Test fun theReplyBoxAndItsButtonAreBigEnoughAndNamed() {
         show()
         compose.onNodeWithTag("device-thread-thread-10").performClick()
+        compose.onNodeWithTag("conversation-read-aloud").assertTouchAtLeast()
+        compose.onNodeWithContentDescription("Read aloud").assertExists()
         compose.onNodeWithTag("reply-voice").assertTouchAtLeast()
         compose.onNodeWithContentDescription("Speak message").assertExists()
         compose.onNodeWithTag("reply-send").assertTouchAtLeast()

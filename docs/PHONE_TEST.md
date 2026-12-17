@@ -100,6 +100,12 @@ MMS is limited on the owner's network and some senders cannot send it at all, so
 3. Type a few words, tap **Mic** again, and speak another phrase: it appends cleanly with one space.
 4. Tap **Mic** then tap **Stop** (or switch apps / fold): listening stops cleanly without leaving the mic active.
 
+## H6. Read aloud — Voice mode stage 1 (2 min)
+
+1. Open a conversation and tap the **speaker** icon in the top bar: the latest incoming message(s) are spoken aloud (volume follows your media volume), and a **"Reading aloud… [Stop]"** bar appears.
+2. Tap **Stop** (or tap the **Mic** button to reply, or press Back / switch apps): reading stops right away.
+3. Open a conversation with a link (`https://…`): it says `"a link"` instead of spelling out the URL.
+
 ## G. Switching back (3 min)
 1. Choose another app → Google Messages: your messages are all there, new ones arrive there.
 2. Switch to FoldSMS again from the banner or Settings: it works at once.

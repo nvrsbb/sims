@@ -303,6 +303,31 @@ internal fun DeviceInboxHost(
     }
     val fullScreen = !wide && open != null
     BackHandler(enabled = fullScreen) { openKey = null; pendingAddress = null }
+    val readAloud = state.services.readAloud ?: remember(context) { AndroidReadAloudPlatform(context.applicationContext) }
+    var readingKey by remember { mutableStateOf<String?>(null) }
+    var readError by remember { mutableStateOf<String?>(null) }
+    var readGen by remember { mutableIntStateOf(0) }
+    fun stopReading() { readGen++; readingKey = null; readAloud.stop() }
+    fun startReading(conversation: DeviceConversation) {
+        val utterances = spokenUtterances(conversation)
+        if (utterances.isEmpty()) return
+        readError = null
+        val gen = ++readGen
+        readingKey = conversation.key
+        var finished = false
+        readAloud.speak(utterances, object : ReadAloudListener {
+            override fun onDone() { if (gen == readGen) { finished = true; readingKey = null } }
+            override fun onError(message: String) { if (gen == readGen) { finished = true; readingKey = null; readError = message } }
+        })
+        if (finished && gen == readGen) readingKey = null
+    }
+    LaunchedEffect(open?.key) { if (readingKey != null && readingKey != open?.key) stopReading(); readError = null }
+    val hostLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(hostLifecycle, readAloud) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) stopReading() }
+        hostLifecycle.addObserver(observer)
+        onDispose { hostLifecycle.removeObserver(observer); readAloud.shutdown() }
+    }
     val simLabel = { message: DeviceMessage ->
         if (state.subscriptions.size > 1) state.subscriptions.firstOrNull { it.id == message.subscriptionId }?.let { "SIM ${it.slot + 1}" } else null
     }
@@ -319,10 +344,14 @@ internal fun DeviceInboxHost(
         }
         if (wide) VerticalDivider()
         if (open != null) Box(Modifier.weight(1f).fillMaxHeight()) {
+            val canReadAloud = remember(open) { spokenUtterances(open).isNotEmpty() }
             DeviceConversationScreen(open, simLabel, loadImage, onBack = if (wide) null else ({ openKey = null; pendingAddress = null }), now = now, zone = zone,
-                actions = conversationActions.orEmpty(), composer = { ReplyComposer(state, open) },
+                actions = conversationActions.orEmpty(), composer = { ReplyComposer(state, open, onBeforeVoice = { stopReading() }) },
                 onCopyCode = { code -> copyFrom(openReal, code) },
-                blocked = openReal?.let { isBlockedIn(state.blockedNumbers, it.address) } == true)
+                blocked = openReal?.let { isBlockedIn(state.blockedNumbers, it.address) } == true,
+                reading = readingKey == open.key, readError = readError,
+                onToggleReadAloud = if (canReadAloud) ({ if (readingKey == open.key) stopReading() else startReading(open) }) else null,
+                onDismissReadError = { readError = null })
         } else if (wide) Box(Modifier.weight(1f).fillMaxHeight().background(chatBackground()), contentAlignment = Alignment.Center) {
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) {
                 Text("Choose a conversation", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)

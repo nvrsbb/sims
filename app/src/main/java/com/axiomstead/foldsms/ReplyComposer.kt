@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
  * review dialog with number, text, SIM and part count (see [needsSendReview]).
  */
 @Composable
-internal fun ReplyComposer(state: DeviceMessagesState, conversation: DeviceConversation, modifier: Modifier = Modifier) {
+internal fun ReplyComposer(state: DeviceMessagesState, conversation: DeviceConversation, modifier: Modifier = Modifier, onBeforeVoice: () -> Unit = {}) {
     val services = state.services
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -92,6 +92,7 @@ internal fun ReplyComposer(state: DeviceMessagesState, conversation: DeviceConve
 
     fun startListening() {
         if (!voice.isAvailable()) { error = "Voice input is not available on this device."; return }
+        onBeforeVoice()
         error = null
         val selStart = field.selection.min.coerceIn(0, field.text.length)
         val selEnd = field.selection.max.coerceIn(selStart, field.text.length)
