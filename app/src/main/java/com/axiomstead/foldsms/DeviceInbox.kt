@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -241,10 +242,42 @@ internal fun DeviceInboxHost(
         onDismiss = { showCategories = false },
         resetLabel = "Automatic"
     )
+    val ownsReadAloud = readAloudPlatform == null && state.services.readAloud == null
+    val readAloud = readAloudPlatform ?: state.services.readAloud ?: remember(context) { AndroidReadAloudPlatform(context.applicationContext) }
+    var readingKey by remember { mutableStateOf<String?>(null) }
+    var readError by remember { mutableStateOf<String?>(null) }
+    var readGen by remember { mutableIntStateOf(0) }
+    var voiceQueue by remember { mutableStateOf<List<DeviceConversation>?>(null) }
+    fun stopReading() { readGen++; readingKey = null; readAloud.stop() }
+    fun startReading(conversation: DeviceConversation) {
+        val utterances = spokenUtterances(conversation)
+        if (utterances.isEmpty()) return
+        val language = conversationLanguage(ReadAloudPrefs.voice(context), conversation)
+        readError = null
+        val gen = ++readGen
+        readingKey = conversation.key
+        var finished = false
+        readAloud.speak(utterances, object : ReadAloudListener {
+            override fun onDone() { if (gen == readGen) { finished = true; readingKey = null } }
+            override fun onError(message: String) { if (gen == readGen) { finished = true; readingKey = null; readError = message } }
+        }, language = language)
+        if (finished && gen == readGen) readingKey = null
+    }
+    LaunchedEffect(open?.key) { if (readingKey != null && readingKey != open?.key) stopReading(); readError = null }
+    val hostLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(hostLifecycle, readAloud, ownsReadAloud) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) stopReading() }
+        hostLifecycle.addObserver(observer)
+        onDispose { hostLifecycle.removeObserver(observer); if (ownsReadAloud) readAloud.shutdown() else readAloud.stop() }
+    }
     val conversationActions = openReal?.let { thread ->
         val flags = metadata[thread.key]
+        val canReadThread = spokenUtterances(thread).isNotEmpty()
         listOf(
             MenuAction("Change category") { showCategories = true },
+            *(if (!canReadThread) emptyArray() else arrayOf(MenuAction(if (readingKey == thread.key) "Stop reading aloud" else "Read latest aloud") {
+                if (readingKey == thread.key) stopReading() else startReading(thread)
+            })),
             *(if (dialableNumber(thread.address) == null) emptyArray() else arrayOf(MenuAction("Call") { onCall(thread.address) })),
             *(if (!isBlockable(thread.address)) emptyArray() else if (thread.contactName == null) arrayOf(MenuAction("Add to contacts") { addContactTarget = thread.address })
                 else listOfNotNull(editIntentForNumber(state.contacts, thread.address)?.let { intent -> MenuAction("Edit contact") { launch(intent) } }).toTypedArray()),
@@ -304,37 +337,11 @@ internal fun DeviceInboxHost(
     }
     val fullScreen = !wide && open != null
     BackHandler(enabled = fullScreen) { openKey = null; pendingAddress = null }
-    val ownsReadAloud = readAloudPlatform == null && state.services.readAloud == null
-    val readAloud = readAloudPlatform ?: state.services.readAloud ?: remember(context) { AndroidReadAloudPlatform(context.applicationContext) }
-    var readingKey by remember { mutableStateOf<String?>(null) }
-    var readError by remember { mutableStateOf<String?>(null) }
-    var readGen by remember { mutableIntStateOf(0) }
-    fun stopReading() { readGen++; readingKey = null; readAloud.stop() }
-    fun startReading(conversation: DeviceConversation) {
-        val utterances = spokenUtterances(conversation)
-        if (utterances.isEmpty()) return
-        val language = conversationLanguage(ReadAloudPrefs.voice(context), conversation)
-        readError = null
-        val gen = ++readGen
-        readingKey = conversation.key
-        var finished = false
-        readAloud.speak(utterances, object : ReadAloudListener {
-            override fun onDone() { if (gen == readGen) { finished = true; readingKey = null } }
-            override fun onError(message: String) { if (gen == readGen) { finished = true; readingKey = null; readError = message } }
-        }, language = language)
-        if (finished && gen == readGen) readingKey = null
-    }
-    LaunchedEffect(open?.key) { if (readingKey != null && readingKey != open?.key) stopReading(); readError = null }
-    val hostLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(hostLifecycle, readAloud, ownsReadAloud) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event -> if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) stopReading() }
-        hostLifecycle.addObserver(observer)
-        onDispose { hostLifecycle.removeObserver(observer); if (ownsReadAloud) readAloud.shutdown() else readAloud.stop() }
-    }
     val simLabel = { message: DeviceMessage ->
         if (state.subscriptions.size > 1) state.subscriptions.firstOrNull { it.id == message.subscriptionId }?.let { "SIM ${it.slot + 1}" } else null
     }
     val loadImage: suspend (Long) -> ImageBitmap? = { id -> withContext(Dispatchers.IO) { state.services.mms?.image(id)?.asImageBitmap() } }
+    val availableVoiceQueue = remember(arranged) { voiceModeQueue(arranged) }
     Row(Modifier.fillMaxSize()) {
         if (wide || !fullScreen) Box(Modifier.weight(1f).fillMaxHeight()) {
             DeviceInboxScreen(
@@ -342,24 +349,42 @@ internal fun DeviceInboxHost(
                 showArchive, { showArchive = !showArchive; openKey = null; pendingAddress = null }, filter, { filter = it },
                 onOpenSettings, onRequestPermissions, permissionsAsked, now, zone, onNewMessage = { newMessageDialog = true }, offer = offer,
                 unreadOnly = unreadOnly, onToggleUnread = { unreadOnly = !unreadOnly }, onOpenContacts = onOpenContacts, onOpenUssd = onOpenUssd, selection = selection,
-                dismissedCode = dismissedCode, onCopyCode = { thread, code, dismissKey -> copyFrom(thread, code, dismissKey) }
+                dismissedCode = dismissedCode, onCopyCode = { thread, code, dismissKey -> copyFrom(thread, code, dismissKey) },
+                onStartVoiceMode = if (availableVoiceQueue.isNotEmpty()) ({ stopReading(); voiceQueue = availableVoiceQueue }) else null
             )
         }
         if (wide) VerticalDivider()
         if (open != null) Box(Modifier.weight(1f).fillMaxHeight()) {
-            val canReadAloud = remember(open) { spokenUtterances(open).isNotEmpty() }
             DeviceConversationScreen(open, simLabel, loadImage, onBack = if (wide) null else ({ openKey = null; pendingAddress = null }), now = now, zone = zone,
                 actions = conversationActions.orEmpty(), composer = { ReplyComposer(state, open, onBeforeVoice = { stopReading() }) },
                 onCopyCode = { code -> copyFrom(openReal, code) },
                 blocked = openReal?.let { isBlockedIn(state.blockedNumbers, it.address) } == true,
                 reading = readingKey == open.key, readError = readError,
-                onToggleReadAloud = if (canReadAloud) ({ if (readingKey == open.key) stopReading() else startReading(open) }) else null,
+                onToggleReadAloud = { stopReading() },
                 onDismissReadError = { readError = null })
         } else if (wide) Box(Modifier.weight(1f).fillMaxHeight().background(chatBackground()), contentAlignment = Alignment.Center) {
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)) {
                 Text("Choose a conversation", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+    voiceQueue?.let { queue ->
+        VoiceModeSheet(
+            queue = queue,
+            state = state,
+            metadata = metadata,
+            readAloud = readAloud,
+            canManage = canManage,
+            onMarkRead = { thread ->
+                if (canManage && thread.unreadCount > 0) scope.launch {
+                    withContext(Dispatchers.IO) { actions?.markThreadRead(thread.threadId) }
+                    state.refresh()
+                }
+            },
+            onOpenConversation = { key -> voiceQueue = null; openKey = key; pendingAddress = null },
+            onDismiss = { voiceQueue = null },
+            now = now, zone = zone
+        )
     }
 }
 
@@ -390,7 +415,8 @@ internal fun DeviceInboxScreen(
     onOpenUssd: () -> Unit = {},
     selection: InboxSelection? = null,
     dismissedCode: String? = null,
-    onCopyCode: (DeviceConversation?, String, String?) -> Unit = { _, _, _ -> }
+    onCopyCode: (DeviceConversation?, String, String?) -> Unit = { _, _, _ -> },
+    onStartVoiceMode: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -520,7 +546,7 @@ internal fun DeviceInboxScreen(
                     Text("No conversations match", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!state.exhausted) SearchAllButton(state.loadingMore) { scope.launch { state.loadAll() } }
                 }
-                else -> LazyColumn(Modifier.fillMaxSize().testTag("device-inbox-list"), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
+                else -> LazyColumn(Modifier.fillMaxSize().testTag("device-inbox-list"), state = listState, contentPadding = PaddingValues(bottom = 156.dp)) {
                     items(conversations, key = { it.key }) { conversation ->
                         DeviceConversationRow(conversation, formatConversationTime(conversation.last.date, now(), zone, Locale.getDefault()),
                             selected = conversation.key == selectedKey, category = effectiveCategory(conversation, metadata[conversation.key]),
@@ -538,11 +564,23 @@ internal fun DeviceInboxScreen(
                 }
             }
             // Declared after the list so it is drawn, and hit-tested, on top of it.
-            if (access.canSend && !selecting) FloatingActionButton(
-                onClick = onNewMessage,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("device-new-message"),
-                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary
-            ) { Icon(Icons.Default.Edit, contentDescription = "New message") }
+            if (!selecting) Column(
+                Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                if (access.canRead && onStartVoiceMode != null) FloatingActionButton(
+                    onClick = onStartVoiceMode,
+                    modifier = Modifier.testTag("device-voice-mode"),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) { Icon(painterResource(R.drawable.ic_volume_up), contentDescription = "Listen to messages") }
+                if (access.canSend) FloatingActionButton(
+                    onClick = onNewMessage,
+                    modifier = Modifier.testTag("device-new-message"),
+                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary
+                ) { Icon(Icons.Default.Edit, contentDescription = "New message") }
+            }
         }
         if (selecting && selection != null) Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {

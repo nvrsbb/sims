@@ -100,12 +100,13 @@ MMS is limited on the owner's network and some senders cannot send it at all, so
 3. Type a few words, tap **Mic** again, and speak another phrase: it appends cleanly with one space.
 4. Tap **Mic** then tap **Stop** (or switch apps / fold): listening stops cleanly without leaving the mic active.
 
-## H6. Read aloud — Voice mode stage 1 (2 min)
+## H6. Voice mode & Read aloud (3 min)
 
-1. Open a conversation and tap the **speaker** icon in the top bar: the latest incoming message(s) are spoken aloud (volume follows your media volume), and a **"Reading aloud… [Stop]"** bar appears.
-2. Tap **Stop** (or tap the **Mic** button to reply, or press Back / switch apps): reading stops right away.
-3. Open a conversation with a link (`https://…`): it says `"a link"` instead of spelling out the URL.
-4. Settings → **Read aloud**: check the Filipino voice status; if missing, tap **Text-to-speech settings** → choose **Speech Recognition and Synthesis from Google** → install **Filipino**, then return to FoldSMS. Try **Auto (Filipino / English)** on a Tagalog/Taglish thread and on an English thread.
+1. From the **Inbox**, tap the **speaker** button above New message (bottom-right): Voice mode opens and reads only the **latest** message of the first unread conversation (in Filipino for Tagalog/Taglish, English for English).
+2. Tap **Next** to advance through unread threads (each is marked read as you move past it), **Repeat** to hear it again, or **Stop** to pause. One-sided business threads read only their latest alert, not older ones.
+3. On a phone-number conversation in Voice mode, tap **Reply by voice** → speak a short reply → tap **Read back** to hear what was captured → edit if needed, then tap **Send reply** (nothing sends automatically).
+4. Inside any conversation, **Read latest aloud** is still reachable from the `⋮` overflow menu.
+5. Settings → **Read aloud**: switch between **Auto (Filipino / English)**, **Filipino**, **English**, or **Phone default**, or open **Text-to-speech settings**.
 
 ## G. Switching back (3 min)
 1. Choose another app → Google Messages: your messages are all there, new ones arrive there.

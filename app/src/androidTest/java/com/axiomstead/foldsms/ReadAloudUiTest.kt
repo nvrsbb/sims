@@ -56,55 +56,67 @@ class ReadAloudUiTest {
     }
 
     private class FakeVoice : VoicePlatform {
+        var listener: VoiceListener? = null
         var started = 0
+        var stopped = 0
+        var cancelled = 0
         override fun isAvailable() = true
         override fun hasPermission() = true
         override fun start(listener: VoiceListener): VoiceSession {
             started++
-            return object : VoiceSession { override fun stop() {} override fun cancel() {} }
+            this.listener = listener
+            return object : VoiceSession {
+                override fun stop() { stopped++ }
+                override fun cancel() { cancelled++ }
+            }
         }
     }
 
-    private fun openInbox(readAloud: FakeReadAloud, voice: FakeVoice = FakeVoice()) {
+    private fun openInbox(readAloud: FakeReadAloud, voice: FakeVoice = FakeVoice(), actions: FakeActions? = null, rows: List<DeviceSms>? = null) {
         ReadAloudPrefs.setVoice(context, ReadAloudVoiceChoice.AUTO)
         consent.setEnabled(true)
-        sms.rows = listOf(
+        if (actions != null) sms.gate = sms.gate.copy(isDefaultApp = true)
+        sms.rows = rows ?: listOf(
             DeviceSms(1, 10, "09175550199", "I'm downstairs", now - 60_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, true),
             DeviceSms(2, 10, "09175550199", "Unit 10 right?", now - 30_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, true),
             DeviceSms(3, 20, "09185550123", "Nasa lobby na po ako", now - 20_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, true)
         )
         val contacts = FakeContactsList(true, listOf(ContactEntry("Ana Cruz", "0917 555 0199", 11, "lk-11")))
-        val services = SmsServices(sms, consent, drafts, smsDatabase.sends(), mms, contacts = contacts, voice = voice, readAloud = readAloud)
+        val services = SmsServices(sms, consent, drafts, smsDatabase.sends(), mms, actions = actions, contacts = contacts, voice = voice, readAloud = readAloud)
         compose.setContent {
             MaterialTheme {
                 FoldSmsApp(ThemeStore(samplePrefs), smsServices = services, deviceMetadataStore = DeviceMetadataStore(metaDatabase.deviceMetadata()), wide = false,
                     intentLauncher = { launched += it })
             }
         }
-        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithText("Ana Cruz").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("device-inbox-list").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun openThread(readAloud: FakeReadAloud, voice: FakeVoice = FakeVoice(), threadId: Long = 10) {
         openInbox(readAloud, voice)
         compose.onNodeWithTag("device-thread-thread-$threadId").performClick()
-        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("conversation-read-aloud").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("device-conversation-actions").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun readAloudSpeaksLatestIncomingBurstAndClearsWhenDoneOrStopped() {
+    private fun triggerMenuReadAloud() {
+        compose.onNodeWithTag("device-conversation-actions").performClick()
+        compose.onNodeWithText("Read latest aloud").performClick()
+    }
+
+    @Test fun conversationMenuReadsLatestMessageOnlyAndClearsWhenDoneOrStopped() {
         val tts = FakeReadAloud()
         openThread(tts)
-        compose.onNodeWithTag("conversation-read-aloud").performClick()
+        compose.onNodeWithTag("conversation-read-aloud").assertDoesNotExist() // moved out of top bar
+        triggerMenuReadAloud()
         compose.onNodeWithTag("conversation-reading").assertExists()
-        compose.onNodeWithContentDescription("Stop reading aloud").assertExists()
         compose.runOnIdle {
-            assertEquals(listOf(listOf("From Ana Cruz.", "I'm downstairs", "Unit 10 right?")), tts.spoken)
+            assertEquals(listOf(listOf("From Ana Cruz.", "Unit 10 right?")), tts.spoken)
             assertEquals(listOf(SpokenLanguage.ENGLISH), tts.languages)
             tts.listener!!.onDone()
         }
         compose.onNodeWithTag("conversation-reading").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Read aloud").assertExists()
 
-        compose.onNodeWithTag("conversation-read-aloud").performClick()
+        triggerMenuReadAloud()
         compose.onNodeWithTag("conversation-reading-stop").performClick()
         compose.onNodeWithTag("conversation-reading").assertDoesNotExist()
         compose.runOnIdle { assertTrue(tts.stopCount >= 1) }
@@ -113,7 +125,7 @@ class ReadAloudUiTest {
     @Test fun autoVoiceDetectsTagalogConversationAndSettingsCanOverrideIt() {
         val tts = FakeReadAloud(filipinoAvailable = false)
         openThread(tts, threadId = 20)
-        compose.onNodeWithTag("conversation-read-aloud").performClick()
+        triggerMenuReadAloud()
         compose.runOnIdle {
             assertEquals(listOf(SpokenLanguage.FILIPINO), tts.languages)
             tts.listener!!.onDone()
@@ -129,7 +141,7 @@ class ReadAloudUiTest {
 
         // Even an English thread now uses Filipino when explicitly chosen in Settings.
         compose.onNodeWithTag("device-thread-thread-10").performClick()
-        compose.onNodeWithTag("conversation-read-aloud").performClick()
+        triggerMenuReadAloud()
         compose.runOnIdle { assertEquals(SpokenLanguage.FILIPINO, tts.languages.last()) }
     }
 
@@ -137,7 +149,7 @@ class ReadAloudUiTest {
         val tts = FakeReadAloud()
         val voice = FakeVoice()
         openThread(tts, voice)
-        compose.onNodeWithTag("conversation-read-aloud").performClick()
+        triggerMenuReadAloud()
         compose.onNodeWithTag("conversation-reading").assertExists()
         compose.onNodeWithTag("reply-voice").performClick()
         compose.onNodeWithTag("conversation-reading").assertDoesNotExist()
@@ -145,7 +157,7 @@ class ReadAloudUiTest {
         compose.runOnIdle { assertEquals(1, voice.started); assertTrue(tts.stopCount >= 1) }
 
         val stopsBeforeBack = tts.stopCount
-        compose.onNodeWithTag("conversation-read-aloud").performClick()
+        triggerMenuReadAloud()
         compose.onNodeWithTag("device-conversation-back").performClick()
         compose.runOnIdle { assertTrue(tts.stopCount > stopsBeforeBack) }
     }
@@ -153,11 +165,82 @@ class ReadAloudUiTest {
     @Test fun readAloudFailureShowsDismissibleError() {
         val tts = FakeReadAloud()
         openThread(tts)
-        compose.onNodeWithTag("conversation-read-aloud").performClick()
+        triggerMenuReadAloud()
         compose.runOnIdle { tts.listener!!.onError("Read aloud is not available on this device.") }
         compose.onNodeWithTag("conversation-reading").assertDoesNotExist()
         compose.onNodeWithTag("conversation-read-error").assertTextContains("not available", substring = true)
         compose.onNodeWithText("Dismiss").performClick()
         compose.onNodeWithTag("conversation-read-error").assertDoesNotExist()
+    }
+
+    @Test fun inboxListenButtonWalksUnreadQueueReadsLatestOnlyAndMarksRead() {
+        val tts = FakeReadAloud()
+        val actions = FakeActions(true)
+        openInbox(
+            readAloud = tts,
+            actions = actions,
+            rows = listOf(
+                DeviceSms(1, 10, "09185550123", "Nasa gate na po", now - 10_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false),
+                DeviceSms(2, 20, "Smart", "Old promo from yesterday", now - 50_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false),
+                DeviceSms(3, 20, "Smart", "Your balance is 100", now - 20_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false),
+                DeviceSms(4, 30, "09175550199", "Already read message", now - 30_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, true)
+            )
+        )
+        compose.onNodeWithTag("device-voice-mode").performClick()
+        compose.onNodeWithTag("voice-mode-header").assertTextEquals("Voice mode · 1 of 2")
+        compose.onNodeWithTag("voice-mode-message").assertTextEquals("Nasa gate na po")
+        compose.runOnIdle {
+            assertEquals(listOf("Nasa gate na po"), tts.spoken.last())
+            assertEquals(SpokenLanguage.FILIPINO, tts.languages.last())
+        }
+        compose.onNodeWithTag("voice-mode-reply").assertExists()
+
+        // Advance to the one-sided Business thread: marks thread 10 read, reads ONLY the latest Smart alert, hides Reply.
+        compose.onNodeWithTag("voice-mode-next").performClick()
+        compose.onNodeWithTag("voice-mode-header").assertTextEquals("Voice mode · 2 of 2")
+        compose.onNodeWithTag("voice-mode-message").assertTextEquals("Your balance is 100")
+        compose.onNodeWithTag("voice-mode-reply").assertDoesNotExist()
+        compose.runOnIdle {
+            assertTrue(10L in actions.read)
+            assertEquals(listOf("From Smart.", "Your balance is 100"), tts.spoken.last())
+            assertEquals(SpokenLanguage.ENGLISH, tts.languages.last())
+        }
+
+        // Done on the last item marks thread 20 read and closes Voice Mode.
+        compose.onNodeWithTag("voice-mode-next").performClick()
+        compose.onNodeWithTag("voice-mode-header").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(20L in actions.read) }
+    }
+
+    @Test fun voiceModeReplyDictatesReadsBackAndSendsOnceWhenConfirmed() {
+        val tts = FakeReadAloud()
+        val voice = FakeVoice()
+        openInbox(
+            readAloud = tts,
+            voice = voice,
+            rows = listOf(DeviceSms(1, 10, "09175550199", "Are you downstairs?", now - 10_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false))
+        )
+        compose.onNodeWithTag("device-voice-mode").performClick()
+        compose.onNodeWithTag("voice-mode-reply").performClick()
+        compose.runOnIdle {
+            assertEquals(1, voice.started)
+            assertTrue(tts.stopCount >= 1)
+            voice.listener!!.onFinal("on my way na po")
+        }
+        compose.onNodeWithTag("voice-mode-reply-box").assertTextContains("On my way na po")
+        compose.runOnIdle { assertTrue(sms.requests.isEmpty()) } // never auto-sends
+
+        compose.onNodeWithTag("voice-mode-read-back").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("Your reply.", "On my way na po"), tts.spoken.last())
+            assertEquals(SpokenLanguage.FILIPINO, tts.languages.last())
+            tts.listener!!.onDone()
+        }
+
+        compose.waitUntil(UI_WAIT_MS) { runCatching { compose.onNodeWithTag("voice-mode-send").assertIsEnabled() }.isSuccess }
+        compose.onNodeWithTag("voice-mode-send").performClick()
+        compose.waitUntil(UI_WAIT_MS) { sms.requests.size == 1 }
+        assertEquals(listOf("On my way na po"), sms.requests.single().parts)
+        compose.onNodeWithTag("voice-mode-status").assertTextContains("Reply sent")
     }
 }
