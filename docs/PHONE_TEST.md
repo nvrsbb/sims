@@ -105,6 +105,7 @@ MMS is limited on the owner's network and some senders cannot send it at all, so
 1. Open a conversation and tap the **speaker** icon in the top bar: the latest incoming message(s) are spoken aloud (volume follows your media volume), and a **"Reading aloud… [Stop]"** bar appears.
 2. Tap **Stop** (or tap the **Mic** button to reply, or press Back / switch apps): reading stops right away.
 3. Open a conversation with a link (`https://…`): it says `"a link"` instead of spelling out the URL.
+4. Settings → **Read aloud**: check the Filipino voice status; if missing, tap **Text-to-speech settings** → choose **Speech Recognition and Synthesis from Google** → install **Filipino**, then return to FoldSMS. Try **Auto (Filipino / English)** on a Tagalog/Taglish thread and on an English thread.
 
 ## G. Switching back (3 min)
 1. Choose another app → Google Messages: your messages are all there, new ones arrive there.

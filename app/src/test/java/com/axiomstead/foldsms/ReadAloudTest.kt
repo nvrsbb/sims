@@ -1,6 +1,8 @@
 package com.axiomstead.foldsms
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,5 +83,53 @@ class ReadAloudTest {
         assertTrue(parts.size > 1)
         assertTrue(parts.all { it.length <= 35 })
         assertEquals(longText, parts.joinToString(" "))
+    }
+
+    @Test fun detectsTagalogAndTaglishWithoutFalsePositivesOnEnglish() {
+        listOf(
+            "Ok na po",
+            "Sa lobby lang",
+            "Ok na sa gate",
+            "On the way na ako",
+            "Salamat!",
+            "Sige, mamaya na",
+            "Kuya, nasa gate na",
+            "Hi Ate, saan ka na?"
+        ).forEach { text -> assertTrue("Expected Tagalog/Taglish: $text", looksTagalog(text)) }
+
+        listOf(
+            "I ate lunch at 12",
+            "Your OTP is 482913. Do not share this code.",
+            "Package arriving today at Unit 10",
+            "N/A",
+            "Please check your Smart balance"
+        ).forEach { text -> assertFalse("Expected English: $text", looksTagalog(text)) }
+    }
+
+    @Test fun conversationLanguageUsesMessageTextAndRespectsExplicitChoice() {
+        val englishFromKuya = thread("+639175550199", listOf(sms(1, false, "See you at five")), contactName = "Kuya Ben")
+        val taglishFromAna = thread("+639175550199", listOf(sms(1, false, "On the way na po")), contactName = "Ana Cruz")
+        assertEquals(SpokenLanguage.ENGLISH, conversationLanguage(ReadAloudVoiceChoice.AUTO, englishFromKuya))
+        assertEquals(SpokenLanguage.FILIPINO, conversationLanguage(ReadAloudVoiceChoice.AUTO, taglishFromAna))
+        assertEquals(SpokenLanguage.FILIPINO, conversationLanguage(ReadAloudVoiceChoice.FILIPINO, englishFromKuya))
+        assertEquals(SpokenLanguage.ENGLISH, conversationLanguage(ReadAloudVoiceChoice.ENGLISH, taglishFromAna))
+        assertEquals(SpokenLanguage.SYSTEM, conversationLanguage(ReadAloudVoiceChoice.SYSTEM, taglishFromAna))
+    }
+
+    @Test fun pickBestVoicePrefersLocalInstalledFilipinoAndPhilippineEnglish() {
+        val voices = listOf(
+            TtsVoiceInfo("fil-net", "fil", "PH", quality = 500, networkRequired = true, installed = true),
+            TtsVoiceInfo("fil-missing", "fil", "PH", quality = 500, networkRequired = false, installed = false),
+            TtsVoiceInfo("tl-local", "tl", "PH", quality = 400, networkRequired = false, installed = true),
+            TtsVoiceInfo("fil-local-std", "fil", "PH", quality = 300, networkRequired = false, installed = true),
+            TtsVoiceInfo("fil-local-hi", "fil", "PH", quality = 400, networkRequired = false, installed = true),
+            TtsVoiceInfo("en-us-hi", "en", "US", quality = 400, networkRequired = false, installed = true),
+            TtsVoiceInfo("en-ph-local", "en", "PH", quality = 300, networkRequired = false, installed = true)
+        )
+        assertEquals("fil-local-hi", pickBestVoice(voices, SpokenLanguage.FILIPINO))
+        assertEquals("en-ph-local", pickBestVoice(voices, SpokenLanguage.ENGLISH))
+        assertNull(pickBestVoice(voices, SpokenLanguage.SYSTEM))
+        assertTrue(hasFilipinoVoice(voices))
+        assertFalse(hasFilipinoVoice(voices.filter { it.language == "en" || it.networkRequired || !it.installed }))
     }
 }
