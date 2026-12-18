@@ -178,43 +178,43 @@ private fun speakableBody(message: DeviceMessage): String {
 }
 
 /**
- * Picks which messages in a conversation to read aloud: if the conversation ends with incoming messages, reads the
- * consecutive incoming burst (oldest first, up to [maxBurst]); if it ends with your own reply, reads that reply.
+ * Picks the latest speakable message in a conversation. Reading only the latest avoids reciting old alerts in
+ * one-sided business, carrier, or delivery threads while keeping personal chats crisp and predictable.
  */
-internal fun messagesToRead(messages: List<DeviceMessage>, maxBurst: Int = 5): List<DeviceMessage> {
-    val speakable = messages.filter { speakableBody(it).isNotEmpty() }
-    val latest = speakable.lastOrNull() ?: return emptyList()
-    if (latest.outgoing) return listOf(latest)
-    val burst = mutableListOf<DeviceMessage>()
-    for (i in speakable.lastIndex downTo 0) {
-        val msg = speakable[i]
-        if (msg.outgoing || burst.size >= maxBurst) break
-        burst += msg
-    }
-    return burst.reversed()
-}
+internal fun messagesToRead(messages: List<DeviceMessage>): List<DeviceMessage> =
+    messages.lastOrNull { speakableBody(it).isNotEmpty() }?.let(::listOf) ?: emptyList()
 
-/** Builds the ordered list of spoken utterances for a conversation, or empty when there is nothing readable. */
-internal fun spokenUtterances(conversation: DeviceConversation, maxBurst: Int = 5): List<String> {
-    val chosen = messagesToRead(conversation.messages, maxBurst)
-    if (chosen.isEmpty()) return emptyList()
-    val first = chosen.first()
+/** Clean text of the latest speakable message in a conversation, for display in Voice mode. */
+internal fun latestSpeakableText(conversation: DeviceConversation): String =
+    messagesToRead(conversation.messages).firstOrNull()?.let(::speakableBody).orEmpty()
+
+/** Builds the ordered list of spoken utterances for a conversation's latest message, or empty when nothing is readable. */
+internal fun spokenUtterances(conversation: DeviceConversation): List<String> {
+    val latest = messagesToRead(conversation.messages).firstOrNull() ?: return emptyList()
     val intro = when {
-        first.outgoing -> "You said."
+        latest.outgoing -> "You said."
         !conversation.contactName.isNullOrBlank() -> "From ${conversation.contactName.trim()}."
         conversation.address.any { it.isLetter() } -> "From ${conversation.address.trim()}."
         else -> ""
     }
     return buildList {
         if (intro.isNotEmpty()) add(intro)
-        chosen.forEach { msg -> addAll(splitForSpeech(speakableBody(msg))) }
+        addAll(splitForSpeech(speakableBody(latest)))
     }
 }
 
-/** Resolves the spoken language for a conversation from its message text (ignoring contact names so they do not skew Auto). */
-internal fun conversationLanguage(choice: ReadAloudVoiceChoice, conversation: DeviceConversation, maxBurst: Int = 5): SpokenLanguage {
-    val sample = messagesToRead(conversation.messages, maxBurst).joinToString(" ") { speakableBody(it) }
-    return targetLanguage(choice, sample)
+/** Resolves the spoken language for a conversation from its latest message text (ignoring contact names). */
+internal fun conversationLanguage(choice: ReadAloudVoiceChoice, conversation: DeviceConversation): SpokenLanguage =
+    targetLanguage(choice, latestSpeakableText(conversation))
+
+/**
+ * Conversations to read in Inbox Voice mode: keeps readable threads in their inbox order, preferring unread threads
+ * whenever any exist and falling back to the top [maxFallback] threads otherwise.
+ */
+internal fun voiceModeQueue(conversations: List<DeviceConversation>, maxFallback: Int = 10): List<DeviceConversation> {
+    val readable = conversations.filter { spokenUtterances(it).isNotEmpty() }
+    val unread = readable.filter { it.unreadCount > 0 }
+    return if (unread.isNotEmpty()) unread else readable.take(maxFallback)
 }
 
 internal interface ReadAloudListener {

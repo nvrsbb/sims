@@ -13,7 +13,7 @@ class ReadAloudTest {
     private fun thread(address: String, messages: List<DeviceMessage>, contactName: String? = null) =
         DeviceConversation("thread-1", 1, address, messages, contactName)
 
-    @Test fun readsConsecutiveIncomingBurstOldestFirstWithContactName() {
+    @Test fun readsOnlyLatestIncomingMessageEvenInOneSidedThreads() {
         val conv = thread(
             address = "+639175550199",
             contactName = "Ana Cruz",
@@ -24,13 +24,23 @@ class ReadAloudTest {
                 sms(4, false, "Unit 10 right?")
             )
         )
-        assertEquals(listOf("From Ana Cruz.", "I'm downstairs", "Unit 10 right?"), spokenUtterances(conv))
+        assertEquals(listOf("From Ana Cruz.", "Unit 10 right?"), spokenUtterances(conv))
+
+        val oneSidedBusiness = thread("Smart", (1L..5L).map { sms(it, false, "Promo alert $it") })
+        assertEquals(listOf("From Smart.", "Promo alert 5"), spokenUtterances(oneSidedBusiness))
     }
 
-    @Test fun capsIncomingBurstToLatestFiveMessages() {
-        val msgs = (1L..7L).map { sms(it, false, "Msg $it") }
-        val utterances = spokenUtterances(thread("+639175550199", msgs))
-        assertEquals(listOf("Msg 3", "Msg 4", "Msg 5", "Msg 6", "Msg 7"), utterances)
+    @Test fun voiceModeQueuePrefersUnreadThreadsAndFallsBackToTopReadable() {
+        fun unreadSms(id: Long, text: String) =
+            DeviceMessage(DeviceMessageKind.SMS, id, "+639175550199", text, "", id * 1_000L, false, false, -1, 0, 0, false)
+        val unread1 = DeviceConversation("t1", 1, "0917", listOf(unreadSms(1, "First unread")))
+        val read1 = DeviceConversation("t2", 2, "0918", listOf(sms(2, false, "Already read")))
+        val unread2 = DeviceConversation("t3", 3, "Smart", listOf(unreadSms(3, "Second unread")))
+        val empty = DeviceConversation("t4", 4, "0919", listOf(unreadSms(4, "   ")))
+        assertEquals(listOf("t1", "t3"), voiceModeQueue(listOf(unread1, read1, unread2, empty)).map { it.key })
+
+        val readOnly = (1L..4L).map { DeviceConversation("r$it", it, "0917", listOf(sms(it, false, "Msg $it"))) }
+        assertEquals(listOf("r1", "r2"), voiceModeQueue(readOnly, maxFallback = 2).map { it.key })
     }
 
     @Test fun readsLatestOutgoingMessageWhenUserSentLast() {

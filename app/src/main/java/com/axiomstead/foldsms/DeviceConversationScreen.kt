@@ -32,7 +32,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.heading
@@ -138,13 +137,6 @@ internal fun DeviceConversationScreen(
                         modifier = Modifier.testTag("device-conversation-title").semantics { heading() })
                     val mmsCount = conversation.messages.count { it.kind == DeviceMessageKind.MMS }
                     Text(listOfNotNull(conversation.contactName?.let { conversation.address.ifBlank { null } }, if (mmsCount > 0) "SMS and MMS" else "SMS", if (blocked) "Blocked" else null).joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                }
-                if (onToggleReadAloud != null) IconButton(onClick = onToggleReadAloud, modifier = Modifier.testTag("conversation-read-aloud")) {
-                    Icon(
-                        painter = painterResource(if (reading) R.drawable.ic_stop else R.drawable.ic_volume_up),
-                        contentDescription = if (reading) "Stop reading aloud" else "Read aloud",
-                        tint = if (reading) MaterialTheme.colorScheme.error else LocalContentColor.current
-                    )
                 }
                 IconButton(onClick = { searching = true }, modifier = Modifier.testTag("conversation-search")) { Icon(Icons.Default.Search, contentDescription = "Search in conversation") }
                 if (actions.isNotEmpty()) OverflowMenu("device-conversation-actions", "conversation actions", actions)

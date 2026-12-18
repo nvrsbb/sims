@@ -86,10 +86,11 @@ class AccessibilityUiTest {
 
     @Test fun mainTargetsAreAtLeast48dpAndTheFilterChipsKnowTheirState() {
         show()
-        listOf("device-category-filter-All", "device-category-filter-Personal", "device-category-filter-Business", "device-new-message",
+        listOf("device-category-filter-All", "device-category-filter-Personal", "device-category-filter-Business", "device-voice-mode", "device-new-message",
             "device-inbox-actions", "device-thread-thread-10", "device-thread-thread-20").forEach { tag ->
             compose.onNodeWithTag(tag).assertTouchAtLeast()
         }
+        compose.onNodeWithContentDescription("Listen to messages").assertExists()
         compose.onNodeWithTag("device-category-filter-All").assertIsSelected()
         compose.onNodeWithTag("device-category-filter-Personal").performClick()
         compose.onNodeWithTag("device-category-filter-Personal").assertIsSelected()
@@ -99,8 +100,6 @@ class AccessibilityUiTest {
     @Test fun theReplyBoxAndItsButtonAreBigEnoughAndNamed() {
         show()
         compose.onNodeWithTag("device-thread-thread-10").performClick()
-        compose.onNodeWithTag("conversation-read-aloud").assertTouchAtLeast()
-        compose.onNodeWithContentDescription("Read aloud").assertExists()
         compose.onNodeWithTag("reply-voice").assertTouchAtLeast()
         compose.onNodeWithContentDescription("Speak message").assertExists()
         compose.onNodeWithTag("reply-send").assertTouchAtLeast()
