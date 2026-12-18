@@ -342,7 +342,25 @@ internal fun DeviceInboxHost(
     }
     val loadImage: suspend (Long) -> ImageBitmap? = { id -> withContext(Dispatchers.IO) { state.services.mms?.image(id)?.asImageBitmap() } }
     val availableVoiceQueue = remember(arranged) { voiceModeQueue(arranged) }
-    Row(Modifier.fillMaxSize()) {
+    val activeVoiceQueue = voiceQueue
+    if (activeVoiceQueue != null) {
+        VoiceModeSheet(
+            queue = activeVoiceQueue,
+            state = state,
+            metadata = metadata,
+            readAloud = readAloud,
+            canManage = canManage,
+            onMarkRead = { thread ->
+                if (canManage && thread.unreadCount > 0) scope.launch {
+                    withContext(Dispatchers.IO) { actions?.markThreadRead(thread.threadId) }
+                    state.refresh()
+                }
+            },
+            onOpenConversation = { key -> voiceQueue = null; openKey = key; pendingAddress = null },
+            onDismiss = { voiceQueue = null },
+            now = now, zone = zone
+        )
+    } else Row(Modifier.fillMaxSize()) {
         if (wide || !fullScreen) Box(Modifier.weight(1f).fillMaxHeight()) {
             DeviceInboxScreen(
                 state, arranged, metadata, open?.key, { openKey = it; pendingAddress = null }, search, { search = it }, listState,
@@ -367,24 +385,6 @@ internal fun DeviceInboxHost(
                 Text("Choose a conversation", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-    }
-    voiceQueue?.let { queue ->
-        VoiceModeSheet(
-            queue = queue,
-            state = state,
-            metadata = metadata,
-            readAloud = readAloud,
-            canManage = canManage,
-            onMarkRead = { thread ->
-                if (canManage && thread.unreadCount > 0) scope.launch {
-                    withContext(Dispatchers.IO) { actions?.markThreadRead(thread.threadId) }
-                    state.refresh()
-                }
-            },
-            onOpenConversation = { key -> voiceQueue = null; openKey = key; pendingAddress = null },
-            onDismiss = { voiceQueue = null },
-            now = now, zone = zone
-        )
     }
 }
 
