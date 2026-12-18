@@ -102,8 +102,8 @@ MMS is limited on the owner's network and some senders cannot send it at all, so
 
 ## H6. Voice mode & Read aloud (3 min)
 
-1. From the **Inbox**, tap the **speaker** button above New message (bottom-right): Voice mode opens and reads only the **latest** message of the first unread conversation (in Filipino for Tagalog/Taglish, English for English).
-2. Tap **Next** to advance through unread threads (each is marked read as you move past it), **Repeat** to hear it again, or **Stop** to pause. One-sided business threads read only their latest alert, not older ones.
+1. From the **Inbox**, tap the **speaker** button above New message (bottom-right): Voice mode opens and reads only the **latest** message of the first unread conversation (in Filipino for Tagalog/Taglish, English for English). Check that **Repeat**, **Stop**, **Next**, and **Reply by voice** sit completely above the bottom navigation bar.
+2. Let it finish without tapping anything: it marks the message read, pauses briefly (~1.2 s), and automatically reads the next unread message one after another until all are read. Tap **Auto-next** to turn continuous playback off, **Stop** to pause (including during the short pause between messages), **Repeat** to hear it again, or **Next** to skip ahead. One-sided business threads read only their latest alert, not older ones.
 3. On a phone-number conversation in Voice mode, tap **Reply by voice** → speak a short reply → tap **Read back** to hear what was captured → edit if needed, then tap **Send reply** (nothing sends automatically).
 4. Inside any conversation, **Read latest aloud** is still reachable from the `⋮` overflow menu.
 5. Settings → **Read aloud**: switch between **Auto (Filipino / English)**, **Filipino**, **English**, or **Phone default**, or open **Text-to-speech settings**.

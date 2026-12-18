@@ -1,6 +1,7 @@
 package com.axiomstead.foldsms
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -28,8 +29,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -37,11 +36,14 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Thumb-friendly Inbox Voice Mode: walks through unread (or latest) conversations reading only the newest message aloud
- * before you have to open and read it, with big bottom controls to Repeat, Stop/Listen, Next, or Reply by voice.
+ * Thumb-friendly Inbox Voice Mode rendered directly inside the Activity's edge-to-edge Scaffold bounds (avoiding Android 15
+ * Dialog bottom-inset clipping). Walks through unread (or latest) conversations reading only the newest message aloud one
+ * after another automatically, with big bottom controls to Repeat, Stop/Listen, Next, or Reply by voice.
  * Dictated replies are never auto-sent: you can Read back, edit, and confirm Send using the same draft and journal rules.
  */
 @Composable
@@ -55,7 +57,8 @@ internal fun VoiceModeSheet(
     onOpenConversation: (String) -> Unit,
     onDismiss: () -> Unit,
     now: () -> Instant = { Instant.now() },
-    zone: ZoneId = ZoneId.systemDefault()
+    zone: ZoneId = ZoneId.systemDefault(),
+    autoAdvanceDelayMs: Long = 1_200L
 ) {
     if (queue.isEmpty()) { LaunchedEffect(Unit) { onDismiss() }; return }
     val context = LocalContext.current
@@ -64,6 +67,7 @@ internal fun VoiceModeSheet(
     val voice = services.voice ?: remember(context) { AndroidVoicePlatform(context.applicationContext) }
 
     var index by rememberSaveable { mutableIntStateOf(0) }
+    var autoAdvance by rememberSaveable { mutableStateOf(true) }
     val safeIndex = index.coerceIn(0, queue.lastIndex)
     val queued = queue[safeIndex]
     val current = state.conversations.firstOrNull { it.key == queued.key } ?: queued
@@ -71,6 +75,8 @@ internal fun VoiceModeSheet(
 
     var reading by remember { mutableStateOf(false) }
     var readingBack by remember { mutableStateOf(false) }
+    var waitingNext by remember { mutableStateOf(false) }
+    var advanceJob by remember { mutableStateOf<Job?>(null) }
     var readGen by remember { mutableIntStateOf(0) }
     var replying by remember(current.key) { mutableStateOf(false) }
     var statusNote by remember(current.key) { mutableStateOf<String?>(null) }
@@ -112,7 +118,14 @@ internal fun VoiceModeSheet(
         }
     }
 
+    fun cancelAutoAdvance() {
+        advanceJob?.cancel()
+        advanceJob = null
+        waitingNext = false
+    }
+
     fun stopReading() {
+        cancelAutoAdvance()
         readGen++
         reading = false
         readingBack = false
@@ -127,6 +140,7 @@ internal fun VoiceModeSheet(
     }
 
     fun readCurrentMessage() {
+        cancelAutoAdvance()
         cancelVoice()
         val utterances = spokenUtterances(current)
         if (utterances.isEmpty()) return
@@ -143,6 +157,20 @@ internal fun VoiceModeSheet(
                 finished = true
                 reading = false
                 markCurrentReadIfNeeded()
+                if (autoAdvance && hasNext && !replying) {
+                    waitingNext = true
+                    advanceJob?.cancel()
+                    advanceJob = scope.launch {
+                        if (autoAdvanceDelayMs > 0L) delay(autoAdvanceDelayMs)
+                        waitingNext = false
+                        advanceJob = null
+                        if (autoAdvance && !replying && !reading && voiceSession == null && safeIndex < queue.lastIndex) {
+                            index = safeIndex + 1
+                        }
+                    }
+                } else if (!hasNext) {
+                    statusNote = "All done · read ${queue.size} ${if (queue.size == 1) "message" else "messages"}."
+                }
             }
             override fun onError(message: String) {
                 if (gen != readGen) return
@@ -155,6 +183,7 @@ internal fun VoiceModeSheet(
     }
 
     fun readBackReply() {
+        cancelAutoAdvance()
         cancelVoice()
         val body = cleanForSpeech(field.text)
         if (body.isEmpty()) return
@@ -252,6 +281,7 @@ internal fun VoiceModeSheet(
     }
 
     fun closeAll() {
+        cancelAutoAdvance()
         cancelVoice()
         stopReading()
         onDismiss()
@@ -262,15 +292,17 @@ internal fun VoiceModeSheet(
             it.attempt.stage in setOf("SUBMITTED", "PARTIAL")
     }
 
+    BackHandler { closeAll() }
+
     // Automatically read each message when Voice Mode opens and when advancing to the next thread.
     LaunchedEffect(safeIndex) { readCurrentMessage() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) { cancelVoice(); stopReading() }
+            if (event == Lifecycle.Event.ON_PAUSE) { cancelAutoAdvance(); cancelVoice(); stopReading() }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); cancelVoice(); stopReading() }
+        onDispose { lifecycle.removeObserver(observer); cancelAutoAdvance(); cancelVoice(); stopReading() }
     }
 
     confirmation?.let { send ->
@@ -305,221 +337,239 @@ internal fun VoiceModeSheet(
         )
     }
 
-    Dialog(onDismissRequest = { closeAll() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                // Top bar
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Voice mode · ${safeIndex + 1} of ${queue.size}",
-                        Modifier.weight(1f).semantics { heading() }.testTag("voice-mode-header"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    TextButton(
-                        onClick = { cancelVoice(); stopReading(); onOpenConversation(current.key) },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("voice-mode-open")
-                    ) { Text("Open") }
-                    TextButton(
-                        onClick = { closeAll() },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("voice-mode-close")
-                    ) { Text("Close") }
-                }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            Modifier.fillMaxSize().imePadding()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp)
+        ) {
+            // Top bar
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Voice mode · ${safeIndex + 1} of ${queue.size}",
+                    Modifier.weight(1f).semantics { heading() }.testTag("voice-mode-header"),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                TextButton(
+                    onClick = { cancelAutoAdvance(); cancelVoice(); stopReading(); onOpenConversation(current.key) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("voice-mode-open")
+                ) { Text("Open") }
+                TextButton(
+                    onClick = { closeAll() },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("voice-mode-close")
+                ) { Text("Close") }
+            }
 
-                // Scrollable middle: sender, live status, message text, and optional inline reply editor
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ConversationAvatar(current.title, current.key.hashCode(), 44.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                current.title,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("voice-mode-sender")
-                            )
-                            val subtitle = listOf(
-                                effectiveCategory(current, metadata[current.key]),
-                                formatConversationTime(current.last.date, now(), zone, Locale.getDefault())
-                            ).joinToString(" · ")
-                            Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    val liveStatus = when {
-                        listening && voiceStopping -> "Finishing voice input…"
-                        listening -> "Listening… speak your reply."
-                        readingBack -> "Reading your reply back…"
-                        reading -> "Reading aloud…"
-                        statusNote != null -> statusNote
-                        replying -> "Edit or tap Read back, then Send."
-                        else -> "Tap Repeat, Reply, or ${if (hasNext) "Next" else "Done"}."
-                    }
-                    if (liveStatus != null) Text(
-                        liveStatus,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (reading || listening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 10.dp).testTag("voice-mode-status")
-                    )
-                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            // Scrollable middle: sender, auto-next toggle, live status, message text, and optional inline reply editor
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ConversationAvatar(current.title, current.key.hashCode(), 44.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            latestSpeakableText(current),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(16.dp).testTag("voice-mode-message")
+                            current.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("voice-mode-sender")
                         )
+                        val subtitle = listOf(
+                            effectiveCategory(current, metadata[current.key]),
+                            formatConversationTime(current.last.date, now(), zone, Locale.getDefault())
+                        ).joinToString(" · ")
+                        Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (queue.size > 1 && !replying) FilterChip(
+                        selected = autoAdvance,
+                        onClick = {
+                            autoAdvance = !autoAdvance
+                            if (!autoAdvance) cancelAutoAdvance()
+                        },
+                        label = { Text("Auto-next") },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("voice-mode-auto-next")
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                val liveStatus = when {
+                    listening && voiceStopping -> "Finishing voice input…"
+                    listening -> "Listening… speak your reply."
+                    readingBack -> "Reading your reply back…"
+                    reading -> "Reading aloud…"
+                    waitingNext -> "Next message…"
+                    statusNote != null -> statusNote
+                    replying -> "Edit or tap Read back, then Send."
+                    else -> "Tap Repeat, Reply, or ${if (hasNext) "Next" else "Done"}."
+                }
+                if (liveStatus != null) Text(
+                    liveStatus,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (reading || listening || waitingNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 10.dp).testTag("voice-mode-status")
+                )
+                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        latestSpeakableText(current),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(16.dp).testTag("voice-mode-message")
+                    )
+                }
 
-                    if (replying) {
-                        Spacer(Modifier.height(14.dp))
-                        if (state.subscriptions.size > 1) Row(
-                            Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            state.subscriptions.forEach { option ->
-                                FilterChip(
-                                    selected = option.id == sim?.id,
-                                    modifier = Modifier.testTag("voice-mode-sim-${option.id}"),
-                                    onClick = { services.drafts.edit(address = current.address, subscriptionId = option.id) },
-                                    label = { Text("SIM ${option.slot + 1} · ${option.label}") }
-                                )
-                            }
-                        }
-                        TextField(
-                            value = field,
-                            onValueChange = { typed ->
-                                if (voiceSession != null) cancelVoice()
-                                val before = field.text
-                                val result = if (TypingPrefs.tidy(context)) tidyWhileTyping(before, typed.text, typed.selection.start, typed.selection.end)
-                                    else Tidied(typed.text, typed.selection.start, typed.selection.end)
-                                field = if (result.text == typed.text) typed else TextFieldValue(result.text, TextRange(result.start, result.end))
-                                services.drafts.edit(address = current.address, body = result.text, subscriptionId = sim?.id)
-                                ownRevision = services.drafts.read().revision
-                            },
-                            placeholder = { Text("Speak or type your reply") },
-                            modifier = Modifier.fillMaxWidth().testTag("voice-mode-reply-box"),
-                            minLines = 2, maxLines = 6, shape = RoundedCornerShape(18.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
+                if (replying) {
+                    Spacer(Modifier.height(14.dp))
+                    if (state.subscriptions.size > 1) Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.subscriptions.forEach { option ->
+                            FilterChip(
+                                selected = option.id == sim?.id,
+                                modifier = Modifier.testTag("voice-mode-sim-${option.id}"),
+                                onClick = { services.drafts.edit(address = current.address, subscriptionId = option.id) },
+                                label = { Text("SIM ${option.slot + 1} · ${option.label}") }
                             )
-                        )
-                        currentAttempt?.let { op ->
-                            Text(smsAttemptLabel(op), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                         }
                     }
-
-                    error?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp).testTag("voice-mode-error"))
+                    TextField(
+                        value = field,
+                        onValueChange = { typed ->
+                            if (voiceSession != null) cancelVoice()
+                            val before = field.text
+                            val result = if (TypingPrefs.tidy(context)) tidyWhileTyping(before, typed.text, typed.selection.start, typed.selection.end)
+                                else Tidied(typed.text, typed.selection.start, typed.selection.end)
+                            field = if (result.text == typed.text) typed else TextFieldValue(result.text, TextRange(result.start, result.end))
+                            services.drafts.edit(address = current.address, body = result.text, subscriptionId = sim?.id)
+                            ownRevision = services.drafts.read().revision
+                        },
+                        placeholder = { Text("Speak or type your reply") },
+                        modifier = Modifier.fillMaxWidth().testTag("voice-mode-reply-box"),
+                        minLines = 2, maxLines = 6, shape = RoundedCornerShape(18.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        )
+                    )
+                    currentAttempt?.let { op ->
+                        Text(smsAttemptLabel(op), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
 
-                // Bottom thumb-reachable controls
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(Modifier.height(10.dp))
-                if (replying) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                if (listening) {
-                                    if (voiceStopping) cancelVoice() else { voiceStopping = true; voiceSession?.stop() }
-                                } else beginVoiceInput()
-                            },
-                            enabled = !busy && currentAttempt == null,
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-mic")
-                        ) {
-                            Icon(
-                                painter = painterResource(if (listening) R.drawable.ic_stop else R.drawable.ic_mic),
-                                contentDescription = null,
-                                tint = if (listening) MaterialTheme.colorScheme.error else LocalContentColor.current
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (listening) "Stop" else "Speak", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = { if (readingBack) stopReading() else readBackReply() },
-                            enabled = field.text.isNotBlank() && !busy,
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-read-back")
-                        ) { Text(if (readingBack) "Stop" else "Read back", maxLines = 1) }
-                        TextButton(
-                            onClick = { cancelVoice(); stopReading(); replying = false; error = null },
-                            modifier = Modifier.heightIn(min = 52.dp).testTag("voice-mode-reply-cancel")
-                        ) { Text("Back") }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp).testTag("voice-mode-error"))
+                }
+            }
+
+            // Bottom thumb-reachable controls (well clear of the system navigation bar)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+            if (replying) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (listening) {
+                                if (voiceStopping) cancelVoice() else { voiceStopping = true; voiceSession?.stop() }
+                            } else beginVoiceInput()
+                        },
+                        enabled = !busy && currentAttempt == null,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-mic")
+                    ) {
+                        Icon(
+                            painter = painterResource(if (listening) R.drawable.ic_stop else R.drawable.ic_mic),
+                            contentDescription = null,
+                            tint = if (listening) MaterialTheme.colorScheme.error else LocalContentColor.current
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (listening) "Stop" else "Speak", maxLines = 1)
                     }
+                    OutlinedButton(
+                        onClick = { if (readingBack) stopReading() else readBackReply() },
+                        enabled = field.text.isNotBlank() && !busy,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-read-back")
+                    ) { Text(if (readingBack) "Stop" else "Read back", maxLines = 1) }
+                    TextButton(
+                        onClick = { cancelAutoAdvance(); cancelVoice(); stopReading(); replying = false; error = null },
+                        modifier = Modifier.heightIn(min = 52.dp).testTag("voice-mode-reply-cancel")
+                    ) { Text("Back") }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (voiceSession != null) cancelVoice()
+                        stopReading()
+                        busy = true; error = null
+                        scope.launch {
+                            try {
+                                if (TypingPrefs.tidy(context)) tidyPunctuation(services.drafts.read().body).text.let { tidy -> services.drafts.edit(body = tidy) }
+                                val send = services.controller.confirm(services.drafts.read())
+                                if (needsSendReview(current.messages.isNotEmpty(), send.parts.size, duplicateRiskFor(send))) confirmation = send
+                                else {
+                                    services.controller.submit(send)
+                                    replying = false
+                                    statusNote = "Reply sent."
+                                }
+                            } catch (cancelled: CancellationException) { throw cancelled }
+                            catch (failure: Exception) { error = failure.message ?: "Could not send the message." }
+                            finally { busy = false }
+                        }
+                    },
+                    enabled = !busy && currentAttempt == null && draft.body.isNotBlank() && sim != null,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("voice-mode-send")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Send reply")
+                }
+            } else {
+                val activePlayback = reading || waitingNext
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { readCurrentMessage() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-repeat")
+                    ) { Text("Repeat", maxLines = 1) }
+                    OutlinedButton(
+                        onClick = { if (activePlayback) stopReading() else readCurrentMessage() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-play-stop")
+                    ) { Text(if (activePlayback) "Stop" else "Listen", maxLines = 1) }
+                    Button(
+                        onClick = {
+                            cancelAutoAdvance(); cancelVoice(); stopReading(); markCurrentReadIfNeeded()
+                            if (hasNext) index = safeIndex + 1 else closeAll()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-next")
+                    ) { Text(if (hasNext) "Next" else "Done", maxLines = 1) }
+                }
+                if (replyStatus is ReplyState.Ready) {
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
-                            if (voiceSession != null) cancelVoice()
-                            stopReading()
-                            busy = true; error = null
-                            scope.launch {
-                                try {
-                                    if (TypingPrefs.tidy(context)) tidyPunctuation(services.drafts.read().body).text.let { tidy -> services.drafts.edit(body = tidy) }
-                                    val send = services.controller.confirm(services.drafts.read())
-                                    if (needsSendReview(current.messages.isNotEmpty(), send.parts.size, duplicateRiskFor(send))) confirmation = send
-                                    else {
-                                        services.controller.submit(send)
-                                        replying = false
-                                        statusNote = "Reply sent."
-                                    }
-                                } catch (cancelled: CancellationException) { throw cancelled }
-                                catch (failure: Exception) { error = failure.message ?: "Could not send the message." }
-                                finally { busy = false }
-                            }
+                            cancelAutoAdvance()
+                            markCurrentReadIfNeeded()
+                            replying = true
+                            beginVoiceInput()
                         },
-                        enabled = !busy && currentAttempt == null && draft.body.isNotBlank() && sim != null,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("voice-mode-send")
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("voice-mode-reply")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                        Icon(painter = painterResource(R.drawable.ic_mic), contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Send reply")
+                        Text("Reply by voice")
                     }
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { readCurrentMessage() },
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-repeat")
-                        ) { Text("Repeat", maxLines = 1) }
-                        OutlinedButton(
-                            onClick = { if (reading) stopReading() else readCurrentMessage() },
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-play-stop")
-                        ) { Text(if (reading) "Stop" else "Listen", maxLines = 1) }
-                        Button(
-                            onClick = {
-                                cancelVoice(); stopReading(); markCurrentReadIfNeeded()
-                                if (hasNext) index = safeIndex + 1 else closeAll()
-                            },
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("voice-mode-next")
-                        ) { Text(if (hasNext) "Next" else "Done", maxLines = 1) }
-                    }
-                    if (replyStatus is ReplyState.Ready) {
-                        Spacer(Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                markCurrentReadIfNeeded()
-                                replying = true
-                                beginVoiceInput()
-                            },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("voice-mode-reply")
-                        ) {
-                            Icon(painter = painterResource(R.drawable.ic_mic), contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Reply by voice")
-                        }
-                    } else if (replyStatus is ReplyState.OtherDraftWaiting) {
-                        Text(
-                            if (replyStatus.address.isBlank()) "An unsent SMS draft is waiting. Open that conversation to send or discard it."
-                            else "An unsent SMS to ${replyStatus.address} is waiting. Send or discard it before replying here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp).testTag("voice-mode-other-draft")
-                        )
-                    }
+                } else if (replyStatus is ReplyState.OtherDraftWaiting) {
+                    Text(
+                        if (replyStatus.address.isBlank()) "An unsent SMS draft is waiting. Open that conversation to send or discard it."
+                        else "An unsent SMS to ${replyStatus.address} is waiting. Send or discard it before replying here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp).testTag("voice-mode-other-draft")
+                    )
                 }
             }
         }

@@ -243,4 +243,93 @@ class ReadAloudUiTest {
         assertEquals(listOf("On my way na po"), sms.requests.single().parts)
         compose.onNodeWithTag("voice-mode-status").assertTextEquals("Reply sent.")
     }
+
+    @Test fun voiceModeAutoAdvancesToNextMessageAfterDoneAndMarksAllRead() {
+        val tts = FakeReadAloud()
+        val actions = FakeActions(true)
+        openInbox(
+            readAloud = tts,
+            actions = actions,
+            rows = listOf(
+                DeviceSms(1, 10, "09185550123", "Nasa gate na po", now - 10_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false),
+                DeviceSms(2, 20, "Smart", "Your balance is 100", now - 20_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false)
+            )
+        )
+        compose.onNodeWithTag("device-voice-mode").performClick()
+        compose.onNodeWithTag("voice-mode-header").assertTextEquals("Voice mode · 1 of 2")
+        compose.onNodeWithTag("voice-mode-auto-next").assertIsSelected()
+        compose.onNodeWithTag("voice-mode-next").assertIsDisplayed()
+
+        // Finishing message 1 automatically marks it read, pauses briefly, then starts reading message 2.
+        compose.runOnIdle { tts.listener!!.onDone() }
+        compose.waitUntil(UI_WAIT_MS) {
+            runCatching { compose.onNodeWithTag("voice-mode-header").assertTextEquals("Voice mode · 2 of 2") }.isSuccess
+        }
+        compose.onNodeWithTag("voice-mode-message").assertTextEquals("Your balance is 100")
+        compose.runOnIdle {
+            assertTrue(10L in actions.read)
+            assertEquals(listOf("From Smart.", "Your balance is 100"), tts.spoken.last())
+            assertEquals(SpokenLanguage.ENGLISH, tts.languages.last())
+            tts.listener!!.onDone()
+        }
+        compose.waitUntil(UI_WAIT_MS) { 20L in actions.read }
+        compose.onNodeWithTag("voice-mode-status").assertTextEquals("All done · read 2 messages.")
+    }
+
+    @Test fun voiceModeAutoNextOffStaysOnCurrentMessage() {
+        val tts = FakeReadAloud()
+        val actions = FakeActions(true)
+        openInbox(
+            readAloud = tts,
+            actions = actions,
+            rows = listOf(
+                DeviceSms(1, 10, "09185550123", "Nasa gate na po", now - 10_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false),
+                DeviceSms(2, 20, "Smart", "Your balance is 100", now - 20_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false)
+            )
+        )
+        compose.onNodeWithTag("device-voice-mode").performClick()
+        compose.onNodeWithTag("voice-mode-auto-next").performClick()
+        compose.onNodeWithTag("voice-mode-auto-next").assertIsNotSelected()
+
+        compose.runOnIdle { tts.listener!!.onDone() }
+        compose.waitUntil(UI_WAIT_MS) { 10L in actions.read }
+        compose.onNodeWithTag("voice-mode-header").assertTextEquals("Voice mode · 1 of 2")
+        compose.onNodeWithTag("voice-mode-status").assertTextEquals("Tap Repeat, Reply, or Next.")
+        compose.runOnIdle { assertEquals(1, tts.spoken.size) }
+    }
+
+    @Test fun voiceModeStopCancelsPendingAutoAdvance() {
+        val tts = FakeReadAloud()
+        consent.setEnabled(true)
+        sms.rows = listOf(
+            DeviceSms(1, 10, "09185550123", "Nasa gate na po", now - 10_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false),
+            DeviceSms(2, 20, "Smart", "Your balance is 100", now - 20_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, false)
+        )
+        val services = SmsServices(sms, consent, drafts, smsDatabase.sends(), mms, voice = FakeVoice(), readAloud = tts)
+        compose.setContent {
+            MaterialTheme {
+                val state = rememberDeviceMessagesState(services)
+                val queue = voiceModeQueue(state.conversations)
+                if (queue.size == 2) VoiceModeSheet(
+                    queue = queue,
+                    state = state,
+                    metadata = emptyMap(),
+                    readAloud = tts,
+                    canManage = false,
+                    onMarkRead = {},
+                    onOpenConversation = {},
+                    onDismiss = {},
+                    autoAdvanceDelayMs = 60_000L
+                )
+            }
+        }
+        compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("voice-mode-header").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { tts.listener!!.onDone() }
+        compose.onNodeWithTag("voice-mode-status").assertTextEquals("Next message…")
+        compose.onNodeWithTag("voice-mode-play-stop").assertTextEquals("Stop").performClick()
+        compose.onNodeWithTag("voice-mode-header").assertTextEquals("Voice mode · 1 of 2")
+        compose.onNodeWithTag("voice-mode-status").assertTextEquals("Tap Repeat, Reply, or Next.")
+        compose.onNodeWithTag("voice-mode-play-stop").assertTextEquals("Listen")
+        compose.runOnIdle { assertEquals(1, tts.spoken.size) }
+    }
 }
