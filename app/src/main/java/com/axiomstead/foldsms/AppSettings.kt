@@ -32,7 +32,9 @@ internal fun AppSettings(
     theme: ThemeChoice, onThemeChange: (ThemeChoice) -> Unit, onTurnOff: () -> Unit, onDismiss: () -> Unit,
     isDefaultApp: Boolean = false, onMakeDefault: (() -> Unit)? = null, onExport: (() -> Unit)? = null,
     blockedNumbers: List<String> = emptyList(), onUnblock: ((String) -> Unit)? = null,
-    filipinoVoiceAvailable: Boolean? = null, onOpenTtsSettings: (() -> Unit)? = null
+    filipinoVoiceAvailable: Boolean? = null, onOpenTtsSettings: (() -> Unit)? = null,
+    offlineSpeechPacks: List<String>? = null, onOpenVoiceSettings: (() -> Unit)? = null,
+    onDownloadOfflinePack: ((String) -> Boolean)? = null
 ) {
     val context = LocalContext.current
     val version = remember(context) { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
@@ -72,6 +74,58 @@ internal fun AppSettings(
                     }
                     Switch(checked = tidy, onCheckedChange = null)
                 }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("Voice input", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                var preferOffline by remember { mutableStateOf(VoiceInputPrefs.preferOffline(context)) }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        .selectable(selected = preferOffline, role = Role.Switch, onClick = { preferOffline = !preferOffline; VoiceInputPrefs.setPreferOffline(context, preferOffline) })
+                        .testTag("settings-voice-offline"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Prefer offline voice input")
+                        Text("Uses on-device speech recognition first so dictation works without internet, falling back to online if needed.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = preferOffline, onCheckedChange = null)
+                }
+                var downloadNote by remember { mutableStateOf<String?>(null) }
+                offlineSpeechPacks?.let { packs ->
+                    Text(
+                        if (packs.isNotEmpty()) "Offline speech packs ready: ${packs.take(4).joinToString(", ")}${if (packs.size > 4) "…" else ""}."
+                        else "No offline speech pack found on this phone. When you have Wi-Fi, download one below so dictation works offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (packs.isNotEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp).testTag("settings-offline-speech-status")
+                    )
+                }
+                downloadNote?.let { note ->
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 4.dp).testTag("settings-offline-download-note")
+                    )
+                }
+                if (offlineSpeechPacks?.isEmpty() == true && onDownloadOfflinePack != null) {
+                    TextButton(
+                        onClick = {
+                            val started = onDownloadOfflinePack("en-US")
+                            downloadNote = if (started) "Requested offline English pack download in Android."
+                            else "Could not start download here. Open Voice input settings instead."
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("settings-download-offline-en")
+                    ) { Text("Download offline English pack") }
+                }
+                TextButton(
+                    onClick = {
+                        if (onOpenVoiceSettings != null) onOpenVoiceSettings()
+                        else try { context.startActivity(voiceInputSettingsIntent()) } catch (_: Exception) {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("settings-voice-input")
+                ) { Text("Voice input settings") }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text("Read aloud", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 Text("Auto uses a Filipino voice for Tagalog and Taglish messages, and English for the rest.",

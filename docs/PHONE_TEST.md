@@ -99,6 +99,7 @@ MMS is limited on the owner's network and some senders cannot send it at all, so
 2. Speak a short reply: words stream live into the reply box, nothing sends on its own, and you can edit before tapping Send.
 3. Type a few words, tap **Mic** again, and speak another phrase: it appends cleanly with one space.
 4. Tap **Mic** then tap **Stop** (or switch apps / fold): listening stops cleanly without leaving the mic active.
+5. Turn off Wi-Fi / mobile data (with offline speech packs downloaded in **Settings → Voice input → Voice input settings**): tap **Mic** and speak — dictation should still work on-device without waiting for internet.
 
 ## H6. Voice mode & Read aloud (3 min)
 

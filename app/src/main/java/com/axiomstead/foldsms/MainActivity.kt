@@ -127,15 +127,21 @@ internal fun FoldSmsApp(
         { defaultRoleRequest(context)?.let { roleResult.launch(it) } }
     } else null
     val readAloud = state.services.readAloud ?: remember(context) { AndroidReadAloudPlatform(context.applicationContext) }
+    val voicePlatform = state.services.voice ?: remember(context) { AndroidVoicePlatform(context.applicationContext) }
     var filipinoVoice by remember { mutableStateOf<Boolean?>(null) }
     var recheckTtsOnResume by rememberSaveable { mutableStateOf(false) }
+    var offlineSpeechPacks by remember { mutableStateOf<List<String>?>(null) }
+    var recheckVoiceOnResume by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(readAloud) { onDispose { readAloud.shutdown() } }
-    LaunchedEffect(showSettings, readAloud) {
-        if (showSettings) readAloud.checkFilipinoVoice { filipinoVoice = it }
+    LaunchedEffect(showSettings, readAloud, voicePlatform) {
+        if (showSettings) {
+            readAloud.checkFilipinoVoice { filipinoVoice = it }
+            voicePlatform.checkOfflinePacks { offlineSpeechPacks = it }
+        }
     }
-    // The owner can change the default app or TTS voice in Android settings at any time; pick the change up when returning.
+    // The owner can change the default app, TTS voice, or offline speech packs in Android settings at any time; pick changes up on return.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, readAloud) {
+    DisposableEffect(lifecycle, readAloud, voicePlatform) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 scope.launch { state.refresh() }
@@ -143,6 +149,10 @@ internal fun FoldSmsApp(
                     recheckTtsOnResume = false
                     readAloud.resetEngine()
                     readAloud.checkFilipinoVoice { filipinoVoice = it }
+                }
+                if (recheckVoiceOnResume) {
+                    recheckVoiceOnResume = false
+                    voicePlatform.checkOfflinePacks { offlineSpeechPacks = it }
                 }
             }
         }
@@ -220,7 +230,16 @@ internal fun FoldSmsApp(
                 try { launch(ttsSettingsIntent()) } catch (_: android.content.ActivityNotFoundException) {
                     runCatching { launch(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) }
                 }
-            }
+            },
+            offlineSpeechPacks = offlineSpeechPacks,
+            onOpenVoiceSettings = {
+                recheckVoiceOnResume = true
+                val launch = intentLauncher ?: { i: android.content.Intent -> context.startActivity(i) }
+                try { launch(voiceInputSettingsIntent()) } catch (_: android.content.ActivityNotFoundException) {
+                    runCatching { launch(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)) }
+                }
+            },
+            onDownloadOfflinePack = { lang -> voicePlatform.downloadOfflinePack(lang) }
         )
     }
 }
