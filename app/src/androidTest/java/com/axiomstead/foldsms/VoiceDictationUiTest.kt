@@ -1,6 +1,8 @@
 package com.axiomstead.foldsms
 
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.provider.Telephony
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
@@ -10,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -30,19 +33,31 @@ class VoiceDictationUiTest {
     private val metaDatabase = Room.inMemoryDatabaseBuilder(context, ConversationMetadataDatabase::class.java).build()
     private val drafts = SmsDraftStore(smsDraftPrefs)
     private val now = System.currentTimeMillis()
+    private val launched = mutableListOf<Intent>()
 
     @After fun clean() {
+        VoiceInputPrefs.setPreferOffline(context, true)
         smsDatabase.close(); metaDatabase.close()
         listOf(consentPrefs, smsDraftPrefs, samplePrefs).forEach { it.edit().clear().commit() }
     }
 
-    private class FakeVoicePlatform(var available: Boolean = true, var permitted: Boolean = true) : VoicePlatform {
+    private class FakeVoicePlatform(
+        var available: Boolean = true,
+        var permitted: Boolean = true,
+        var offlinePacks: List<String>? = listOf("en-US", "fil-PH")
+    ) : VoicePlatform {
         var listener: VoiceListener? = null
         var startCount = 0
         var stopCount = 0
         var cancelCount = 0
+        val downloaded = mutableListOf<String>()
         override fun isAvailable() = available
         override fun hasPermission() = permitted
+        override fun checkOfflinePacks(onResult: (List<String>?) -> Unit) { onResult(offlinePacks) }
+        override fun downloadOfflinePack(languageTag: String): Boolean {
+            downloaded += languageTag
+            return true
+        }
         override fun start(listener: VoiceListener): VoiceSession? {
             if (!available || !permitted) return null
             startCount++
@@ -54,16 +69,26 @@ class VoiceDictationUiTest {
         }
     }
 
-    private fun openThread(voice: FakeVoicePlatform) {
+    private fun openInbox(voice: FakeVoicePlatform) {
         consent.setEnabled(true)
         sms.rows = listOf(DeviceSms(1, 10, "2025550101", "Are you coming?", now - 60_000, Telephony.Sms.MESSAGE_TYPE_INBOX, 7, true))
         val services = SmsServices(sms, consent, drafts, smsDatabase.sends(), mms, voice = voice)
         compose.setContent {
             MaterialTheme {
-                FoldSmsApp(ThemeStore(samplePrefs), smsServices = services, deviceMetadataStore = DeviceMetadataStore(metaDatabase.deviceMetadata()), wide = false)
+                FoldSmsApp(
+                    ThemeStore(samplePrefs),
+                    smsServices = services,
+                    deviceMetadataStore = DeviceMetadataStore(metaDatabase.deviceMetadata()),
+                    wide = false,
+                    intentLauncher = { launched += it }
+                )
             }
         }
         compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("device-inbox-list").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun openThread(voice: FakeVoicePlatform) {
+        openInbox(voice)
         compose.onNodeWithTag("device-thread-thread-10").performClick()
         compose.waitUntil(UI_WAIT_MS) { compose.onAllNodesWithTag("reply-voice").fetchSemanticsNodes().isNotEmpty() }
     }
@@ -135,5 +160,23 @@ class VoiceDictationUiTest {
         compose.onNodeWithTag("reply-error").assertTextContains("not available", substring = true)
         compose.onNodeWithTag("reply-composer").assertTextContains("Keep me")
         compose.runOnIdle { assertEquals(0, unavailable.startCount) }
+    }
+
+    @Test fun settingsShowsOfflineVoiceInputTogglePackStatusDownloadAndSettingsShortcut() {
+        val voice = FakeVoicePlatform(offlinePacks = emptyList())
+        openInbox(voice)
+        compose.onNodeWithTag("device-inbox-actions").performClick()
+        compose.onNodeWithText("Settings").performClick()
+
+        compose.onNodeWithTag("settings-voice-offline").performScrollTo().assertIsSelected()
+        compose.onNodeWithTag("settings-voice-offline").performClick()
+        compose.runOnIdle { assertFalse(VoiceInputPrefs.preferOffline(context)) }
+        compose.onNodeWithTag("settings-offline-speech-status").performScrollTo().assertTextContains("No offline speech pack", substring = true)
+        compose.onNodeWithTag("settings-download-offline-en").performScrollTo().performClick()
+        compose.onNodeWithTag("settings-offline-download-note").performScrollTo().assertTextContains("Requested offline English", substring = true)
+        compose.runOnIdle { assertEquals(listOf("en-US"), voice.downloaded) }
+        compose.onNodeWithTag("settings-voice-input").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(Settings.ACTION_VOICE_INPUT_SETTINGS, launched.last().action) }
+        compose.onNodeWithTag("settings-done").performClick()
     }
 }
